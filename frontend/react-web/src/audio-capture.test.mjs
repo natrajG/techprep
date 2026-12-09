@@ -185,6 +185,7 @@ test("a second utterance causes one new pause, not repeated answers for silence"
     onPause: () => { pauses++; },
     onError: (error) => { throw error; },
   });
+
   for (let i = 0; i < 2; i++) {
     fake.setLevel(0.005);
     fake.sample();
@@ -197,4 +198,33 @@ test("a second utterance causes one new pause, not repeated answers for silence"
     assert.equal(pauses, i + 1);
   }
   stop();
+});
+
+test("starts transcription at 700ms, but waits for the end of the whole utterance", () => {
+    const fake = setup();
+    const events = [];
+    const stop = fake.recorder({
+      onChunk: () => events.push("transcribe"),
+      onPause: () => events.push("answer"),
+      onSilence: () => {},
+      onError: (err) => { throw err; },
+    });
+    for (let part = 0; part < 2; part++) {
+      fake.setLevel(0.01);
+      fake.sample();
+      fake.setLevel(0);
+      fake.advance(699);
+      fake.sample();
+      assert.equal(events.length, part);
+      fake.advance(1);
+      fake.sample();
+      assert.deepEqual(events, Array(part + 1).fill("transcribe"));
+      fake.advance(1099);
+      fake.sample();
+      assert.ok(!events.includes("answer"));
+    }
+    fake.advance(1);
+    fake.sample();
+    assert.deepEqual(events, ["transcribe", "transcribe", "answer"]);
+    stop();
 });

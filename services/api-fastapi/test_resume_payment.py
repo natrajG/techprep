@@ -118,6 +118,32 @@ class ResumePaymentTests(unittest.IsolatedAsyncioTestCase):
         entitlement = await self.client.get("/api/v1/resume-builder/payment/entitlement", headers=headers)
         self.assertFalse(entitlement.json()["active"])
 
+    async def test_recharge_keeps_order_terms_and_meters_only_successful_exports(self):
+        base = "/api/v1/resume-builder"
+        headers = {"Authorization": "Bearer " + auth.issue_token("buyer")}
+        admin = {"Authorization": "Bearer " + auth.issue_token("operator")}
+        settings = {"amount": 120, "rebuild_credits": 1, "download_credits": 2}
+        with patch.dict(os.environ, {"APP_USERNAME": "operator"}):
+            route = base + "/payment/plans/recharge_100"
+            self.assertEqual((await self.client.put(route, headers=headers, json=settings)).status_code, 403)
+            self.assertEqual((await self.client.put(route, headers=admin, json=settings)).status_code, 200)
+            order = (await self.client.post(base + "/payment/create-order", headers=headers,
+                                            json={"plan_id": "recharge_100"})).json()
+            self.assertEqual(order["amount"], 120)
+            self.assertEqual((await self.client.put(route, headers=admin, json={**settings, "rebuild_credits": 8})).status_code, 200)
+        verified = await self.verify_order(order, headers)
+        self.assertEqual(verified.json()["rebuild_credits_remaining"], 1)
+        version = await self._make_version("buyer")
+        unlock = f"{base}/version/{version}/unlock"
+        for _ in range(2):
+            self.assertEqual((await self.client.post(unlock, headers=headers)).json()["rebuild_credits_remaining"], 0)
+        missing = await self.client.get(f"{base}/version/999999/download?fmt=pdf", headers=headers)
+        self.assertEqual(missing.status_code, 404)
+        for expected in [200, 200, 402]:
+            res = await self.client.get(f"{base}/version/{version}/download?fmt=pdf", headers=headers)
+            self.assertEqual(res.status_code, expected)
+        self.assertFalse((await self.client.get(f"{base}/rebuild/{version}", headers=headers)).json()["locked"])
+
     async def test_legacy_utr_order_cannot_unlock_downloads(self):
         token = auth.issue_token("testuser_win")
         headers = {"Authorization": "Bearer " + token}

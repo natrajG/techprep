@@ -379,6 +379,7 @@ export default function WebDashboard({
         <AtsScorePanel
           resume={resume}
           jd={jd}
+          onJdChange={setJd}
           uploadedResume={resumeUploaded}
           requireUploadedResume={true}
           onClose={() => setShowAtsScore(false)}

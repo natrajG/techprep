@@ -27,7 +27,7 @@ from .auth import require_auth
 
 router = APIRouter(prefix="/api/v1/resume-builder")
 
-ANALYZER_VERSION = "ats-v1"
+ANALYZER_VERSION = "ats-v2"
 MAX_TEXT_LENGTH = 20000
 DAILY_ANALYZE_LIMIT = 30
 
@@ -80,6 +80,10 @@ _STOPWORDS = frozenset(
     "a an the and or for with to of in on at is are was were be been being this that as by "
     "from your you we our their his her its it will shall can may job role description "
     "responsibilities requirements preferred must have experience years".split()
+)
+_ACTION_VERB_RE = re.compile(
+    r"^(built|developed|implemented|designed|led|improved|reduced|increased|optimized|automated|created|delivered|managed|supported)\b",
+    re.IGNORECASE,
 )
 
 
@@ -194,10 +198,17 @@ def _score_achievements(resume: str) -> tuple[int, list[str]]:
     if not bullet_lines:
         issues.append("Add bullet points describing measurable achievements (e.g. 'Reduced load time by 30%').")
         return 0, issues
-    quantified = sum(1 for line in bullet_lines if _NUMBER_IN_LINE_RE.search(line))
-    ratio = quantified / len(bullet_lines)
-    score = round(ratio * CATEGORY_MAX["achievements"])
-    if ratio < 0.4:
+    cleaned = [_BULLET_RE.sub("", line).strip() for line in bullet_lines]
+    quantified = sum(1 for line in cleaned if _NUMBER_IN_LINE_RE.search(line))
+    quant_ratio = quantified / len(cleaned)
+    action_ratio = sum(
+        1 for line in cleaned
+        if len(line.split()) >= 5 and _ACTION_VERB_RE.search(line)
+    ) / len(cleaned)
+    # Give partial credit for concrete impact-oriented bullets even when exact metrics are pending,
+    # while still rewarding quantified achievements the most.
+    score = round((quant_ratio * 0.65 + action_ratio * 0.35) * CATEGORY_MAX["achievements"])
+    if quant_ratio < 0.4:
         issues.append("Quantify more of your bullet points with numbers, percentages, or metrics.")
     return max(0, min(CATEGORY_MAX["achievements"], score)), issues
 

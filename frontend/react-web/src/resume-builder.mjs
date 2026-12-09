@@ -48,16 +48,26 @@ export async function getRebuildVersion(api, versionId, fetchImpl = fetch, stora
   return response.json();
 }
 
+export async function unlockBuild(api, versionId, onExpired) {
+  const res = await authFetch(`${api}/api/v1/resume-builder/version/${versionId}/unlock`, {method: "POST"}, fetch, localStorage, onExpired);
+  if (!res.ok) throw new Error("Could not unlock this resume. Check your credit balance.");
+  return res.json();
+}
+
 export async function getResumeEntitlement(api, fetchImpl = fetch, storage = localStorage, onExpired = () => {}) {
   const response = await authFetch(`${api}/api/v1/resume-builder/payment/entitlement`, {}, fetchImpl, storage, onExpired);
   if (!response.ok) throw new Error(`Could not check download access (HTTP ${response.status})`);
   return response.json();
 }
 
-export async function createResumePaymentOrder(api, fetchImpl = fetch, storage = localStorage, onExpired = () => {}) {
+export async function createResumePaymentOrder(api, planId = "unlock_24h", fetchImpl = fetch, storage = localStorage, onExpired = () => {}) {
   const response = await authFetch(
     `${api}/api/v1/resume-builder/payment/create-order`,
-    { method: "POST" },
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plan_id: planId }),
+    },
     fetchImpl, storage, onExpired
   );
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || `Could not start payment (HTTP ${response.status})`);

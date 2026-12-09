@@ -135,6 +135,20 @@ class ResumeRebuildSchemaTests(unittest.IsolatedAsyncioTestCase):
         stored = resume_rebuild.get_version(result["version_id"], "testuser_changes")
         self.assertEqual(stored["changes"], result["changes"])
 
+    async def test_jd_only_skill_requires_candidate_evidence_before_export(self):
+        jd = "Python and Docker required"
+        fake = _fake_client(REBUILT_PAYLOAD)
+        with patch.object(llm, "client", return_value=fake):
+            result = await resume_rebuild.rebuild_and_score(
+                "jd_candidate", None, SAMPLE_RESUME, jd, "Built a Python service")
+        self.assertIn("Python", result["preview"]["skills"])
+        self.assertNotIn("Docker", result["preview"]["skills"])
+        pdf = resume_rebuild.get_version_file(result["version_id"], "jd_candidate", "pdf")
+        text = resume_rebuild.resume_renderer.reparse_pdf_text(pdf)
+        self.assertNotIn("Docker", text)
+        for key, source in [("original_score", SAMPLE_RESUME), ("rebuilt_score", text)]:
+            self.assertEqual(result[key], resume_rebuild.resume_builder.analyze(source, jd)["overall_score"])
+
     def test_category_deltas_only_reports_changed_categories(self):
         original = {"contact": {"label": "Contact information", "score": 2, "max": 5},
                     "education": {"label": "Education and certifications", "score": 10, "max": 10}}

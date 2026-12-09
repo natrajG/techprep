@@ -89,7 +89,7 @@ Plan prices and call allowances are still loaded from the API.
 Roles: **Lead Python Developer** and **Python Full Stack Developer**.
 
 1. Backend (Python 3.10+): put `OPENAI_API_KEY=sk-...` in `.env` at the repo root
-   (optional: `OPENAI_BASE_URL`, `LLM_MODEL` for cheaper OpenAI-compatible providers), then
+   (optional: `OPENAI_BASE_URL`, `LLM_MODEL`, `LLM_ANSWER_MODEL`, `LLM_CLASSIFIER_MODEL` for cheaper/faster OpenAI-compatible providers), then
    `./run.sh api` — creates `.venv` with `/usr/bin/python3` on first run and loads `.env`.
 2. Run `./run.sh` from the repo root. It starts the backend, the Vite dev server (http://localhost:5173) and
    the transparent always-on-top overlay window, which shows the dev server and reloads when you change the UI.
@@ -104,7 +104,11 @@ Roles: **Lead Python Developer** and **Python Full Stack Developer**.
    `services/api-fastapi/data/users.db`); set `ALLOW_SIGNUP=false` to disable sign-up.
 3. Paste your resume and the job description once (saved in localStorage).
 4. Click **Listen to meeting tab**, choose the meeting tab, and tick **Share tab audio**.
-   Audio is transcribed in standalone chunks; a short speech pause finishes the current chunk.
+   After about 700 ms of quiet, the app sends the current speech chunk for transcription.
+   It keeps listening and waits for 1.8 seconds of quiet before requesting an answer,
+   so transcription can overlap that wait. For a standalone technical definition such as
+   “What is Python?”, a completed transcript can start the answer immediately after the short
+   pause, provided no more speech was detected. These questions skip the extraction-model call.
 5. After a short pause in speech, TechPrep automatically answers the newly transcribed question.
    Once listening starts, the toolbar and transcript strip collapse into the answer card,
    giving answers more room. **Stop** remains visible; **Show controls** restores the toolbar,
@@ -114,12 +118,13 @@ Roles: **Lead Python Developer** and **Python Full Stack Developer**.
    recording and warning indicators retain their status colors.
    Click **Answer** (or press Enter) to submit a typed question or captured speech.
    It picks out the latest interviewer question and streams back an answer.
-   Non-code answers display as bullets, not numbers: usually 2-4 short points within 60 words,
-   without extra explanation unless explicitly requested.
+   Non-code answers are intentionally short and conversational (human-like spoken style),
+   typically 2-4 short sentences unless more detail is explicitly requested.
    Acknowledgements (including known account-name parts, such as "Alex, thanks"), meeting
    logistics, and incomplete questions do not replace the answer currently on screen.
    The API classifies captured speech before generating an answer; typed questions still use
-   the manual Answer flow. Names are matched from the account username, not guessed from technical words.
+   the manual Answer flow. Single explicit coding requests (such as “Write a program to add two numbers”)
+   skip the separate extraction-model call. Names are matched from the account username, not guessed from technical words.
    Programming requests return just the code by default; ask "explain it" afterward for a concise explanation.
    The overlay keeps the last two Q&A turns in memory for follow-ups, without persisting them or resending the full conversation.
 
@@ -152,6 +157,13 @@ Only the bootstrap administrator can grant free subscriptions. The legacy `testu
 username is reserved and its payment bypass has been removed.
 The public privacy policy is available at `/privacy/` without signing in; deploy the latest
 web build before using its URL in a Store listing.
+
+The Resume Builder also offers a prepaid recharge (default ₹100 for 10 builds and 10 file downloads).
+Admins change its price and counts under **Plan Pricing & Offers**. Checkout freezes the terms when
+the order is created. A build credit unlocks one version; reopening that version is free while it
+is retained. Each file export uses a download credit. An active 24-hour unlock takes precedence.
+The JD field inside the ATS panel is used for scoring and rewriting; missing qualifications should
+be supplied by the candidate, not copied from the job description.
 
 ### Production HTTPS deployment
 

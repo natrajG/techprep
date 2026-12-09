@@ -10,7 +10,7 @@ export function startChunkRecorder({
   stream, analyser, onChunk, onSilence, onError,
   onActivity = () => {}, onPause = () => {},
   onCycleStart = () => undefined,
-  chunkMs = 6000, silencePeak = 0.003, pauseMs = 1800,
+  chunkMs = 6000, silencePeak = 0.003, pauseMs = 1800, flushMs = 700,
   Recorder = MediaRecorder,
   schedule = setTimeout, cancel = clearTimeout,
   repeat = setInterval, cancelRepeat = clearInterval,
@@ -33,6 +33,7 @@ export function startChunkRecorder({
       const cycleTag = onCycleStart();
       let peak = 0;
       let paused = false;
+      let flushedOnQuiet = false;
 
       current.ondataavailable = (event) => {
         if (event.data.size) parts.push(event.data);
@@ -42,7 +43,7 @@ export function startChunkRecorder({
         cancel(timer);
         if (parts.length && peak > silencePeak) {
           silentChunks = 0;
-          onChunk(new Blob(parts, { type: "audio/webm" }), cycleTag);
+          onChunk(new Blob(parts, { type: "audio/webm" }), cycleTag, flushedOnQuiet);
         } else if (active && ++silentChunks >= 2) {
           onSilence();
         }
@@ -69,6 +70,10 @@ export function startChunkRecorder({
           onActivity();
         } else if (lastActivity !== null && !paused && now() - lastActivity >= pauseMs) {
           paused = true;
+          if (current.state === "recording") current.stop();
+        } else if (peak > silencePeak && lastActivity !== null && now() - lastActivity >= flushMs) {
+          // Upload the speech while the next cycle still listens for a continuation.
+          flushedOnQuiet = true;
           if (current.state === "recording") current.stop();
         }
       }, 100);

@@ -23,5 +23,5 @@ export async function transcribeAudio(api, audio, fetchImpl = fetch, storage = l
   }
   const data = await response.json();
   if (typeof data.text !== "string") throw new Error("The transcription server returned an invalid response.");
-  return data.text;
+  return { text: data.text, directQuestion: data.direct_question === true };
 }

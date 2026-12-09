@@ -291,15 +291,23 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
     document.body.style.background = "transparent";
     document.body.style.margin = "0";
   }, []);
-  function sendChunk(blob, epoch) {
+  function sendChunk(blob, epoch, flushedOnQuiet, captureSession) {
+    const activity = activityVersionRef.current;
     transcriptionQueueRef.current = transcriptionQueueRef.current.then(async () => {
       if (epoch !== transcriptEpochRef.current) return;
       try {
-        const text = await transcribeAudio(API, blob, fetch, localStorage, notifyExpired);
+        const { text, directQuestion } = await transcribeAudio(API, blob, fetch, localStorage, notifyExpired);
         if (epoch === transcriptEpochRef.current && text.trim() && !isHallucinatedChunk(text)) {
           transcriptRef.current = (transcriptRef.current + " " + text.trim()).slice(-20000);
           setTranscript(transcriptRef.current);
           if (streamRef.current) setStatus("Listening…");
+          if (flushedOnQuiet && directQuestion && activity === activityVersionRef.current &&
+              captureSession === captureSessionRef.current && streamRef.current &&
+              transcriptRef.current.startsWith(lastAnsweredRef.current) &&
+              transcriptRef.current.slice(lastAnsweredRef.current.length).trim() === text.trim()) {
+            autoAnswerPendingRef.current = { captureSession, activity, epoch };
+            tryAutoAnswer();
+          }
         }
       } catch (e) {
         if (epoch !== transcriptEpochRef.current) return;
@@ -423,8 +431,8 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
         stream: destination.stream,
         analyser,
         onCycleStart: () => transcriptEpochRef.current,
-        onChunk: (blob, chunkEpoch) => {
-          if (captureSession === captureSessionRef.current) sendChunk(blob, chunkEpoch);
+        onChunk: (blob, chunkEpoch, flushedOnQuiet) => {
+          if (captureSession === captureSessionRef.current) sendChunk(blob, chunkEpoch, flushedOnQuiet, captureSession);
         },
         onActivity: () => { activityVersionRef.current++; },
         onPause: () => queueAutoAnswer(captureSession),

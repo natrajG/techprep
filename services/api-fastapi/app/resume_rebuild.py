@@ -71,6 +71,9 @@ Rules (critical):
 - Write every bullet as a concise, impact-focused statement; keep bullets that already contain
   metrics intact in meaning.
 - Keep all dates/date ranges exactly as given in the source resume.
+- When a job description is provided, align wording and skills to it. Reuse relevant terms from
+  the JD only when supported by the resume or the candidate's additional facts.
+  The job description alone is not evidence of any skill or experience.
 - Make the writing sound human and specific, not AI-generic:
   - Prefer plain, direct wording over buzzwords and hype.
   - Avoid filler/cliche openers like "results-driven", "detail-oriented", "passionate",
@@ -141,6 +144,8 @@ def _schema(conn: sqlite3.Connection) -> None:
     cols = {row[1] for row in conn.execute("PRAGMA table_info(resume_versions)").fetchall()}
     if "changes_json" not in cols:
         conn.execute("ALTER TABLE resume_versions ADD COLUMN changes_json TEXT")
+    if "credit_unlocked" not in cols:
+        conn.execute("ALTER TABLE resume_versions ADD COLUMN credit_unlocked INTEGER NOT NULL DEFAULT 0")
 
 
 users.register_schema(_schema)
@@ -239,6 +244,12 @@ async def rebuild_and_score(
 
     rebuilt = await rewrite_resume(resume, jd, original["issues"], extra_context, username=username)
     data = rebuilt.model_dump()
+    if jd:
+        # Do not export a JD-only skill even if the model copied it into the skill list.
+        evidence = f"{resume}\n{extra_context}"
+        def mentioned(skill: str, text: str) -> bool:
+            return bool(re.search(r"(?<!\w)" + re.escape(skill.strip()) + r"(?!\w)", text, re.I))
+        data["skills"] = [s for s in data["skills"] if not mentioned(s, jd) or mentioned(s, evidence)]
 
     pdf_bytes = resume_renderer.render_pdf(data)
     docx_bytes = resume_renderer.render_docx(data)
@@ -298,7 +309,7 @@ async def rebuild_and_score(
 def get_version(version_id: int, username: str) -> dict | None:
     with users.connect() as conn:
         row = conn.execute(
-            "SELECT username, rebuilt_json, original_score, rebuilt_score, rebuilt_breakdown, created_at, changes_json "
+            "SELECT username, rebuilt_json, original_score, rebuilt_score, rebuilt_breakdown, created_at, changes_json, credit_unlocked "
             "FROM resume_versions WHERE id = ?",
             (version_id,),
         ).fetchone()
@@ -311,6 +322,7 @@ def get_version(version_id: int, username: str) -> dict | None:
         "rebuilt_score": row[3],
         "breakdown": json.loads(row[4]),
         "created_at": row[5],
+        "credit_unlocked": bool(row[7]),
         "changes": json.loads(row[6]) if row[6] else {"category_deltas": [], "bullet_diffs": []},
     }
 
@@ -342,7 +354,7 @@ def _teaser(preview: dict) -> dict:
         bullets = job.get("bullets") or []
         job["bullets"] = bullets[:1]
         if len(bullets) > 1:
-            job["bullets"].append("🔒 Unlock the full rebuild (₹10) to see the rest of this role…")
+            job["bullets"].append("🔒 Unlock the full rebuild to see the rest of this role…")
         teased_experience.append(job)
     out["experience"] = teased_experience
     out["education"] = []
@@ -361,9 +373,9 @@ def _teaser_changes(changes: dict) -> dict:
     }
 
 
-def _entitled(username: str) -> bool:
-    from .resume_payment import _entitlement_expiry  # local import: resume_payment imports this module
-    return _entitlement_expiry(username) is not None
+def _resume_access(username: str) -> dict:
+    from .resume_payment import resume_access_status  # local import: resume_payment imports this module
+    return resume_access_status(username)
 
 
 class RebuildRequest(BaseModel):
@@ -386,10 +398,19 @@ async def rebuild(req: RebuildRequest, user: str = Depends(require_auth)) -> dic
         result = await rebuild_and_score(user, req.analysis_id, resume, req.jd.strip(), req.extra_context.strip())
     except RebuildError as exc:
         raise HTTPException(502, str(exc)) from None
-    locked = not _entitled(user)
+    access = _resume_access(user)
+    if access["entitlement_expires_at"]:
+        locked = False
+    elif access["rebuild_credits_remaining"] > 0:
+        from .resume_payment import consume_rebuild_credit  # local import: resume_payment imports this module
+        locked = not consume_rebuild_credit(user, result["version_id"])
+        access = _resume_access(user)
+    else:
+        locked = True
     if locked:
         result["preview"] = _teaser(result["preview"])
         result["changes"] = _teaser_changes(result["changes"])
+    result["access"] = access
     result["locked"] = locked
     return result
 
@@ -399,10 +420,11 @@ async def get_rebuild(version_id: int, user: str = Depends(require_auth)) -> dic
     version = get_version(version_id, user)
     if version is None:
         raise HTTPException(404, "Resume version not found.")
-    locked = not _entitled(user)
+    access = _resume_access(user)
+    locked = not (access["entitlement_expires_at"] or version["credit_unlocked"])
     if locked:
         version["preview"] = _teaser(version["preview"])
         version["changes"] = _teaser_changes(version["changes"])
+    version["access"] = access
     version["locked"] = locked
     return version
-

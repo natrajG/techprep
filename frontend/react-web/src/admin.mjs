@@ -53,6 +53,32 @@ export async function deleteAdminUser(api, username, fetchImpl = fetch, storage 
     const body = await res.json().catch(() => ({}));
     throw new Error(typeof body.detail === "string" ? body.detail : `Failed to delete user (${res.status})`);
   }
+
   return res.json();
 }
 
+export async function fetchResumePaymentPlans(api, fetchImpl = fetch, storage = localStorage, onExpired = () => {}) {
+    const res = await authFetch(`${api}/api/v1/resume-builder/payment/plans`, {}, fetchImpl, storage, onExpired);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(typeof body.detail === "string" ? body.detail : `Failed to load resume plans (${res.status})`);
+    }
+    return res.json();
+  }
+
+export async function updateResumePaymentPlan(api, planId, payload, fetchImpl = fetch, storage = localStorage, onExpired = () => {}) {
+    const res = await authFetch(
+      `${api}/api/v1/resume-builder/payment/plans/${encodeURIComponent(planId)}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      fetchImpl, storage, onExpired
+    );
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(typeof body.detail === "string" ? body.detail : `Failed to update resume plan (${res.status})`);
+    }
+  return res.json();
+}

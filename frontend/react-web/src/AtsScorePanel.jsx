@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import Dialog from "./Dialog";
 import Icon from "./Icon";
+import { fetchResumePaymentPlans } from "./admin.mjs";
 import {
   analyzeResume, createResumePaymentOrder, downloadResumeVersion, getRebuildVersion,
-  getResumeEntitlement, rebuildResume, verifyResumePayment,
+  getResumeEntitlement, rebuildResume, verifyResumePayment, unlockBuild,
 } from "./resume-builder.mjs";
 
 const API = import.meta.env.VITE_API_URL || "";
@@ -42,6 +43,7 @@ function scoreColor(score, max) {
 export default function AtsScorePanel({
   resume,
   jd,
+  onJdChange,
   uploadedResume = Boolean(localStorage.getItem("resume_uploaded_at")),
   requireUploadedResume = false,
   onClose,
@@ -58,6 +60,18 @@ export default function AtsScorePanel({
   const [downloadingFmt, setDownloadingFmt] = useState(""); // "pdf" | "docx" | "rtf" | "doc" | ""
   const [downloadError, setDownloadError] = useState("");
   const [facts, setFacts] = useState({}); // category -> user-supplied text, answering facts_needed prompts
+  const [jdText, setJdText] = useState(jd || "");
+  const [plans, setPlans] = useState([]);
+  useEffect(() => {
+    fetchResumePaymentPlans(API, fetch, localStorage, notifyExpired)
+      .then(data => setPlans(data.plans)).catch(e => setDownloadError(e.message));
+    getResumeEntitlement(API, fetch, localStorage, notifyExpired)
+      .then(setEntitlement).catch(e => setDownloadError(e.message));
+  }, []);
+
+  useEffect(() => {
+    setJdText(jd || "");
+  }, [jd]);
 
   async function runAnalysis() {
     const trimmedResume = (resume || "").trim();
@@ -79,7 +93,7 @@ export default function AtsScorePanel({
     setStatus("loading");
     setError("");
     try {
-      const data = await analyzeResume(API, trimmedResume, jd, fetch, localStorage, notifyExpired);
+      const data = await analyzeResume(API, trimmedResume, jdText, fetch, localStorage, notifyExpired);
       setResult(data);
       localStorage.setItem(
         ATS_GATE_STORAGE_KEY,
@@ -116,7 +130,7 @@ export default function AtsScorePanel({
     setRebuildError("");
     try {
       const data = await rebuildResume(
-        API, resume, jd, result?.id ?? null, factsAsText(), fetch, localStorage, notifyExpired
+        API, resume, jdText, result?.id ?? null, factsAsText(), fetch, localStorage, notifyExpired
       );
       setRebuilt(data);
       localStorage.setItem(
@@ -137,11 +151,16 @@ export default function AtsScorePanel({
     }
   }
 
-  async function startPayment() {
+  async function startPayment(planId) {
     setPayStatus("loading");
     setPayError("");
     try {
-      const order = await createResumePaymentOrder(API, fetch, localStorage, notifyExpired);
+      const order = await createResumePaymentOrder(API, planId, fetch, localStorage, notifyExpired);
+      const quote = plans.find(plan => plan.id === planId);
+      if (!quote || ["amount", "rebuild_credits", "download_credits", "entitlement_hours"].some(k => order[k] !== quote[k])) {
+        setPlans((await fetchResumePaymentPlans(API)).plans);
+        throw new Error("This offer has changed. Review the updated terms before paying.");
+      }
       await loadRazorpay();
       const checkout = new window.Razorpay({
         key: order.razorpay_key_id,
@@ -171,11 +190,13 @@ export default function AtsScorePanel({
     setPayError("");
     try {
       await verifyResumePayment(API, orderId, details, fetch, localStorage, notifyExpired);
-      const updated = await getResumeEntitlement(API, fetch, localStorage, notifyExpired);
+      const updated = rebuilt?.locked
+        ? await unlockBuild(API, rebuilt.version_id, notifyExpired)
+        : await getResumeEntitlement(API, fetch, localStorage, notifyExpired);
       setEntitlement(updated);
       if (rebuilt?.version_id) {
         const full = await getRebuildVersion(API, rebuilt.version_id, fetch, localStorage, notifyExpired);
-        setRebuilt(full);
+        setRebuilt(current => ({...current, ...full}));
       }
       setPayStatus("done");
     } catch (e) {
@@ -189,6 +210,7 @@ export default function AtsScorePanel({
     setDownloadError("");
     try {
       await downloadResumeVersion(API, rebuilt.version_id, fmt, localStorage);
+      setEntitlement(await getResumeEntitlement(API, fetch, localStorage, notifyExpired));
     } catch (e) {
       setDownloadError(e.message);
     } finally {
@@ -203,6 +225,27 @@ export default function AtsScorePanel({
           <button className="tp-btn" onClick={onClose} aria-label="Close ATS analysis"><Icon name="close" size={18} /></button>
         </div>
         <div style={styles.body}>
+          <label style={{ ...styles.hint, display: "block", marginBottom: 8, color: "#e2e8f0" }}>
+            Target Job Description (used for JD-aligned rebuild)
+            <textarea
+              rows={4}
+              style={{ ...styles.factsInput, width: "100%", boxSizing: "border-box", marginTop: 6 }}
+              maxLength={20000}
+              disabled={status === "loading" || rebuildStatus === "loading" || payStatus === "verifying"}
+              placeholder="Paste target job description / requirements..."
+              value={jdText}
+              onChange={(e) => {
+                const next = e.target.value;
+                setJdText(next);
+                onJdChange?.(next);
+                setStatus("idle");
+                setResult(null);
+                setRebuildStatus("idle");
+                setRebuilt(null);
+                setFacts({});
+              }}
+            />
+          </label>
           {status === "idle" && (
             <>
               <p style={styles.hint}>
@@ -285,7 +328,7 @@ export default function AtsScorePanel({
                     onClick={runRebuild}
                     disabled={rebuildStatus === "loading"}
                   >
-                    {rebuildStatus === "loading" ? "Rebuilding your resume…" : "Rebuild ATS-Friendly Resume (Preview Free • Unlock ₹10)"}
+                    {rebuildStatus === "loading" ? "Rebuilding your resume…" : entitlement?.rebuild_credits_remaining && !entitlement.entitlement_expires_at ? "Rebuild resume (1 build credit)" : "Rebuild ATS-friendly resume"}
                   </button>
                 )}
               </div>
@@ -364,16 +407,18 @@ export default function AtsScorePanel({
                   )}
                   {rebuilt.locked && (
                     <p style={{ ...styles.hint, color: "#fbbf24" }}>
-                      🔒 This is a preview. Pay ₹10 to unlock the full rewritten resume text and
-                      download the formatted PDF/DOCX — unlimited for 24 hours.
+                      This is a preview. Choose an offer below to unlock the full rewrite and downloads.
                     </p>
                   )}
                   {!rebuilt.locked && (
                     <p style={styles.disclaimer}>
-                      Unlocked — you can copy this text freely and download the formatted PDF/DOCX
-                      below for 24 hours.
+                      Full rewrite unlocked. Keep a copy before the stored version expires.
                     </p>
                   )}
+                  <p style={styles.hint}>
+                    Payment unlocks full content/download rights. Score movement depends on available source data;
+                    add achievements/contact/education details to maximize the ATS jump.
+                  </p>
 
                   {rebuilt.facts_needed?.length > 0 && rebuilt.rebuilt_score < rebuilt.target_score && (
                     <>
@@ -393,7 +438,7 @@ export default function AtsScorePanel({
                     </>
                   )}
 
-                  {entitlement?.active ? (
+                  {!rebuilt.locked && (entitlement?.entitlement_expires_at || entitlement?.download_credits_remaining > 0) ? (
                     <div style={styles.downloadRow}>
                       <button
                         style={styles.secondaryBtn}
@@ -424,14 +469,20 @@ export default function AtsScorePanel({
                         {downloadingFmt === "doc" ? "Downloading…" : "⬇ Download DOC"}
                       </button>
                     </div>
-                  ) : (
-                    <button
-                      style={styles.primaryBtn}
-                      onClick={startPayment}
-                      disabled={payStatus === "loading" || payStatus === "verifying"}
-                    >
-                      {payStatus === "verifying" ? "Verifying payment…" : "Pay ₹10 to Unlock Full Resume & Downloads (24h)"}
-                    </button>
+                  ) : null}
+                    <div style={styles.downloadRow}>
+                      {plans.filter(plan => plan.id !== "unlock_24h" || !entitlement?.entitlement_expires_at).map(plan =>
+                        <button key={plan.id} style={styles.secondaryBtn} onClick={() => startPayment(plan.id)}
+                          disabled={payStatus === "loading" || payStatus === "verifying"}>
+                          ₹{plan.amount} · {plan.entitlement_hours ? `Unlock for ${plan.entitlement_hours} hours` :
+                            `${plan.rebuild_credits} builds + ${plan.download_credits} downloads`}
+                        </button>)}
+                    </div>
+                  {entitlement && (
+                    <p style={styles.hint}>
+                      Remaining credits — Rebuilds: <strong>{entitlement.rebuild_credits_remaining ?? 0}</strong>,
+                      {" "}Downloads: <strong>{entitlement.download_credits_remaining ?? 0}</strong>
+                    </p>
                   )}
                   {payStatus === "error" && (
                     <p style={{ ...styles.hint, color: "#f87171" }}>{payError}</p>

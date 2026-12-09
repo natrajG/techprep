@@ -99,6 +99,7 @@ QUESTION_EXTRACT_CONTEXT_TAIL = 260
 ANSWER_DEDUP_TTL_SECONDS = 180
 CLASSIFIER_DEDUP_TTL_SECONDS = 45
 WAIT_FALLBACK_TTL_SECONDS = 45
+ANSWER_MODEL = os.getenv("LLM_ANSWER_MODEL", llm.ANSWER_MODEL)
 NO_ANSWER_SENTINEL = "NO_ANSWER"
 _FILLER_WORDS = {
     "okay", "ok", "thanks", "thank", "you", "yes", "yeah", "yep", "right",
@@ -118,6 +119,15 @@ _LOGISTICS_PATTERNS = (
     r"(?:please )?(?:rejoin(?: the (?:call|meeting))?(?: again)?|join again|join the (?:call|meeting) again)(?: please)?",
 )
 _WAIT_SUFFIX = re.compile(r"\b(and|or|with|without|using|where|that|which|if|when|while|to)\s*$", re.IGNORECASE)
+_DIRECT_CODING_REQUEST = re.compile(
+    r"(?:please )?write (?:a|an) (?:(?:python|java|javascript|typescript|sql) )?"
+    r"(?:program|function|query) to [a-z]+(?: [\w'-]+){2,24}[.?!]?", re.IGNORECASE,
+)
+_DIRECT_DEFINITION = re.compile(
+    r"what(?: is|'s) (?:python|java|javascript|typescript|sql|django|react|docker|kubernetes|"
+    r"redis|postgresql|machine learning|dependency injection|an api|a rest api)[?.!]?",
+    re.IGNORECASE,
+)
 _QUESTION_SIGNAL = re.compile(
     r"\b(how|why|what|when|where|which|explain|difference|compare|implement|design|write|build|create|optimi[sz]e|"
     r"debug|fix|solve|walk me through|can you|could you|would you|should i)\b|\?",
@@ -199,6 +209,13 @@ def _deterministic_classification(transcript: str, candidate: str = "") -> Quest
         return QuestionExtractionResult(decision="IGNORE", question="", confidence=0.99)
     if normalized.endswith("...") or _WAIT_SUFFIX.search(normalized):
         return QuestionExtractionResult(decision="WAIT", question="", confidence=0.9)
+    # A single explicit task needs no extraction round trip. Leave multi-sentence
+    # transcripts and dangling constraints to the classifier; the answer model
+    # still checks completeness and can return NO_ANSWER.
+    if _DIRECT_DEFINITION.fullmatch(normalized) or (
+        _DIRECT_CODING_REQUEST.fullmatch(normalized) and not _WAIT_SUFFIX.search(lowered)
+    ):
+        return QuestionExtractionResult(decision="ANSWER", question=normalized, confidence=1.0)
     return None
 
 
@@ -634,7 +651,8 @@ async def transcribe(
         logger.info("transcribe.skip_small_chunk user=%s bytes=%d threshold=%d", user, len(data), MIN_AUDIO_BYTES)
         return {"text": ""}
     await start_call(request, user)
-    return {"text": await llm.transcribe(audio.filename or "chunk.webm", data)}
+    text = await llm.transcribe(audio.filename or "chunk.webm", data)
+    return {"text": text, "direct_question": bool(_DIRECT_DEFINITION.fullmatch(_normalize_spaces(text)))}
 
 
 @app.post("/api/v1/answer", dependencies=[Depends(rate_limit.ai_access)])
@@ -686,7 +704,7 @@ async def answer(
             extraction.question = extraction.question.strip()
             if not extraction.question:
                 extraction = QuestionExtractionResult(decision="WAIT", question="", confidence=extraction.confidence)
-            elif extraction.confidence < _extract_confidence_threshold() and not (
+            elif extraction.confidence <= _extract_confidence_threshold() and not (
                 req.history and _is_short_followup(extraction.question)
             ):
                 extraction = QuestionExtractionResult(decision="WAIT", question="", confidence=extraction.confidence)
@@ -753,6 +771,7 @@ async def answer(
         stream_failed = False
         question_sent = False
         prefix = ""
+        stream_started = time.perf_counter()
         try:
             async for token in llm.stream_chat(system, question, history, on_usage=record_usage):
                 full_tokens.append(token)
@@ -761,6 +780,10 @@ async def answer(
                     # Hold only the potential sentinel prefix, not a normal streaming answer.
                     if NO_ANSWER_SENTINEL.startswith(prefix.strip()):
                         continue
+                    logger.info(
+                        "answer.stream_started user=%s model=%s first_token_ms=%d",
+                        user, ANSWER_MODEL, int((time.perf_counter() - stream_started) * 1000),
+                    )
                     yield f"event: question\ndata: {json.dumps(question)}\n\n"
                     question_sent = True
                     yield f"data: {json.dumps(prefix)}\n\n"
@@ -823,7 +846,10 @@ async def answer(
 async def evaluate(req: EvaluateRequest, user: str = Depends(subscriptions.require_ai_call)) -> dict:
     usage = UsageWriter(user)
     raw = await llm.complete(
-        EVALUATE_PROMPT.format(question=req.question, answer=req.answer), json_mode=True, on_usage=usage,
+        EVALUATE_PROMPT.format(question=req.question, answer=req.answer),
+        json_mode=True,
+        on_usage=usage,
+        model=ANSWER_MODEL,
     )
     await usage.flush()
     try:

@@ -147,16 +147,32 @@ class AnswerClassificationTests(unittest.IsolatedAsyncioTestCase):
     async def test_malformed_classifier_json_fails_closed(self):
         with patch("app.llm.complete", AsyncMock(return_value="{not-json")), \
              patch("app.llm.stream_chat", AsyncMock(side_effect=AssertionError("stream should be skipped"))):
-            response = await self._answer("u7", {"transcript": "What is Redis?"})
+            response = await self._answer("u7", {"transcript": "How would you scale Redis?"})
         self.assertEqual(response.status_code, 200)
         self.assertIn('event: question\ndata: ""', response.text)
 
     async def test_empty_classifier_json_fails_closed(self):
         with patch("app.llm.complete", AsyncMock(return_value="")), \
              patch("app.llm.stream_chat", AsyncMock(side_effect=AssertionError("stream should be skipped"))):
-            response = await self._answer("u8", {"transcript": "What is Redis?"})
+            response = await self._answer("u8", {"transcript": "How would you scale Redis?"})
         self.assertEqual(response.status_code, 200)
         self.assertIn("event: done", response.text)
+
+    async def test_transcribed_definition_starts_answer_without_extraction(self):
+        async def stream(*args, **kwargs):
+            yield "Python is a programming language."
+
+        headers = {"Authorization": "Bearer " + auth.issue_token("speaker")}
+        with patch("app.llm.complete", AsyncMock()) as classifier, patch("app.llm.stream_chat", stream):
+            for text, direct in [("What is Python?", True), ("What is Python used for and", False)]:
+                with patch("app.llm.transcribe", AsyncMock(return_value=text)):
+                    response = await self.client.post("/api/v1/transcribe", headers=headers,
+                                                      files={"audio": ("speech.webm", b"x" * 1024)})
+                self.assertEqual(response.json(), {"text": text, "direct_question": direct})
+                if direct:
+                    answer = await self._answer("speaker", {"transcript": text, "question_source": "transcript_auto"})
+                    self.assertIn("Python is a programming language.", answer.text)
+            classifier.assert_not_awaited()
 
     async def test_duplicate_transcript_event_does_not_generate_duplicate_answer(self):
         stream_calls = 0
@@ -261,14 +277,27 @@ class AnswerClassificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('data: "No, use a queue."', response.text)
         self.assertEqual(response.text.count("event: question"), 1)
 
-    async def test_answer_prompt_requires_points_without_changing_code_rules(self):
+    async def test_spoken_coding_request_streams_without_extraction_call(self):
+        async def fake_stream(_system, question, _history, on_usage=None):
+            self.assertEqual(question, "Write a program to add two numbers.")
+            yield "```python\nprint(1 + 2)\n```"
+
+        with patch("app.llm.complete", AsyncMock()) as classifier, patch("app.llm.stream_chat", fake_stream):
+            response = await self._answer("coder", {"transcript": "Write a program to add two numbers.",
+                                                     "question_source": "transcript_auto"})
+        classifier.assert_not_awaited()
+        self.assertIn("print(1 + 2)", response.text)
+        for fragment in ("Write a function to", "Write a function to add two numbers using.",
+                         "Write a function to add two numbers. Wait."):
+            result = main_module._deterministic_classification(fragment)
+            self.assertTrue(result is None or result.decision != "ANSWER")
+
+    async def test_answer_prompt_requests_spoken_prose_without_changing_code_rules(self):
         async def fake_stream(system, _question, _history, on_usage=None):
-            self.assertIn("answer ONLY in concise '-' bullet points", system)
-            self.assertIn("usually 2-4 points", system)
-            self.assertIn("within 60 words by default", system)
-            self.assertIn("without extra explanation, examples, or background unless explicitly requested", system)
+            self.assertIn("like a candidate speaking", system)
+            self.assertIn("Use bullets only if requested", system)
             self.assertIn("return only a working code block unless explanation is requested", system)
-            yield "- A concise answer."
+            yield "A concise answer."
 
         with patch("app.llm.stream_chat", fake_stream):
             response = await self._answer("u15", {"question": "What is a queue?"})

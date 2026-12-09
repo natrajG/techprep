@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchPlans, updatePlan } from "./subscriptions.mjs";
+import { fetchResumePaymentPlans, updateResumePaymentPlan } from "./admin.mjs";
 
 const API = import.meta.env.VITE_API_URL || "";
 const notifyExpired = () => window.dispatchEvent(new Event("auth-expired"));
@@ -10,6 +11,8 @@ export default function AdminPlans() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState("");
+  const [resumePlans, setResumePlans] = useState([]);
+  const [resumeDrafts, setResumeDrafts] = useState({});
 
   useEffect(() => {
     fetchPlans(API)
@@ -23,6 +26,17 @@ export default function AdminPlans() {
         }])));
       })
       .catch((e) => setError(`Cannot load plan settings: ${e.message}`));
+    fetchResumePaymentPlans(API, fetch, localStorage, notifyExpired)
+      .then(({ plans: loaded }) => {
+        setResumePlans(loaded);
+        setResumeDrafts(Object.fromEntries(loaded.map((plan) => [plan.id, {
+          amount: plan.amount,
+          entitlement_hours: plan.entitlement_hours,
+          rebuild_credits: plan.rebuild_credits,
+          download_credits: plan.download_credits,
+        }])));
+      })
+      .catch((e) => setError(`Cannot load resume plan settings: ${e.message}`));
   }, []);
 
   async function save(event, planId) {
@@ -39,6 +53,23 @@ export default function AdminPlans() {
     } finally {
       setSaving("");
     }
+
+  }
+
+  async function saveResumePlan(event, planId) {
+      event.preventDefault();
+      setError("");
+      setMessage("");
+      setSaving(`resume:${planId}`);
+      try {
+        const plan = await updateResumePaymentPlan(API, planId, resumeDrafts[planId], fetch, localStorage, notifyExpired);
+        setResumePlans((current) => current.map((item) => item.id === planId ? plan : item));
+        setMessage(`${plan.name} updated. New purchases will use these values.`);
+      } catch (e) {
+        setError(`Cannot update resume plan: ${e.message}`);
+      } finally {
+        setSaving("");
+      }
   }
 
   return (
@@ -79,6 +110,37 @@ export default function AdminPlans() {
           </label>}
           <button type="submit" disabled={Boolean(saving)} style={styles.button}>
             {saving === plan.id ? "Saving…" : "Save"}
+          </button>
+        </form>
+      ))}
+      <h4 style={{ margin: "16px 0 6px" }}>Resume payment packs</h4>
+      <p style={styles.help}>Set the recharge price and credit counts for new orders. Existing purchases keep their terms.</p>
+      {resumePlans.filter(plan => plan.id === "recharge_100").map((plan) => (
+        <form key={plan.id} onSubmit={(event) => saveResumePlan(event, plan.id)} style={styles.form}>
+          <strong>{plan.name}</strong>
+          <label style={styles.label}>Price (₹)
+            <input style={styles.input} type="number" min="1" max="1000000" required
+              value={resumeDrafts[plan.id]?.amount ?? ""}
+              onChange={(event) => setResumeDrafts((current) => ({
+                ...current, [plan.id]: { ...current[plan.id], amount: Number(event.target.value) },
+              }))} />
+          </label>
+          <label style={styles.label}>Rebuild credits
+            <input style={styles.input} type="number" min="1" max="1000" required
+              value={resumeDrafts[plan.id]?.rebuild_credits ?? ""}
+              onChange={(event) => setResumeDrafts((current) => ({
+                ...current, [plan.id]: { ...current[plan.id], rebuild_credits: Number(event.target.value) },
+              }))} />
+          </label>
+          <label style={styles.label}>Download credits
+            <input style={styles.input} type="number" min="1" max="1000" required
+              value={resumeDrafts[plan.id]?.download_credits ?? ""}
+              onChange={(event) => setResumeDrafts((current) => ({
+                ...current, [plan.id]: { ...current[plan.id], download_credits: Number(event.target.value) },
+              }))} />
+          </label>
+          <button type="submit" disabled={Boolean(saving)} style={styles.button}>
+            {saving === `resume:${plan.id}` ? "Saving…" : "Save"}
           </button>
         </form>
       ))}

@@ -7,6 +7,8 @@ from openai import AsyncOpenAI
 from openai.types.completion_usage import CompletionUsage
 
 MODEL = os.getenv("LLM_MODEL", "gpt-4o-mini")
+ANSWER_MODEL = os.getenv("LLM_ANSWER_MODEL", MODEL)
+CLASSIFIER_MODEL = os.getenv("LLM_CLASSIFIER_MODEL", "gpt-4o-mini")
 STT_MODEL = os.getenv("STT_MODEL", "whisper-1")
 STT_PROMPT = (
     "Technical interview terminology: Django, Python, REST API, React, JavaScript, "
@@ -18,18 +20,20 @@ STT_PROMPT = (
 NON_ENGLISH_SCRIPT = re.compile(r"[\u0900-\u0D7F]")
 # gpt-oss and gpt-5/6/o-series reasoning models spend hidden "reasoning" tokens, which slows
 # down answers (and burns provider rate limits), so default them to "low" effort for latency.
-REASONING_EFFORT = os.getenv(
-    "LLM_REASONING_EFFORT",
-    "low" if "gpt-oss" in MODEL or MODEL.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6")) else "",
-)
+REASONING_EFFORT = os.getenv("LLM_REASONING_EFFORT", "")
 
 # Reasoning-style models (o-series, gpt-5+, gpt-6+) reject any temperature other than the
 # default (1) and error out with a 400 if one is supplied.
 _NO_CUSTOM_TEMPERATURE_PREFIXES = ("o1", "o3", "o4", "gpt-5", "gpt-6")
 
 
-def _reasoning() -> dict:
-    return {"reasoning_effort": REASONING_EFFORT} if REASONING_EFFORT else {}
+def _default_reasoning(model: str) -> str:
+    return "low" if "gpt-oss" in model or model.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6")) else ""
+
+
+def _reasoning(model: str) -> dict:
+    effort = REASONING_EFFORT or _default_reasoning(model)
+    return {"reasoning_effort": effort} if effort else {}
 
 
 def _temperature(value: float, model: str = MODEL) -> dict:
@@ -58,18 +62,18 @@ def _record_usage(usage: CompletionUsage | None, on_usage: UsageRecorder | None)
 
 async def stream_chat(
     system: str, user: str, history: list[dict[str, str]] | None = None,
-    on_usage: UsageRecorder | None = None,
+    on_usage: UsageRecorder | None = None, model: str = ANSWER_MODEL,
 ) -> AsyncIterator[str]:
     c = client()
     if c is None:
         yield "[OPENAI_API_KEY not set — configure it in .env to get real answers]"
         return
     stream = await c.chat.completions.create(
-        model=MODEL,
+        model=model,
         stream=True,
         stream_options={"include_usage": True},
-        **_temperature(0.4),
-        **_reasoning(),
+        **_temperature(0.4, model),
+        **_reasoning(model),
         messages=[{"role": "system", "content": system}, *(history or []), {"role": "user", "content": user}],
     )
     async for chunk in stream:
@@ -78,15 +82,21 @@ async def stream_chat(
             yield chunk.choices[0].delta.content
 
 
-async def complete(prompt: str, json_mode: bool = False, on_usage: UsageRecorder | None = None) -> str:
+async def complete(
+    prompt: str,
+    json_mode: bool = False,
+    on_usage: UsageRecorder | None = None,
+    model: str | None = None,
+) -> str:
     c = client()
     if c is None:
         return json.dumps({"error": "OPENAI_API_KEY not set"}) if json_mode else ""
+    selected_model = model or (CLASSIFIER_MODEL if json_mode else MODEL)
     extra = {"response_format": {"type": "json_object"}} if json_mode else {}
     resp = await c.chat.completions.create(
-        model=MODEL,
-        **_temperature(0),
-        **_reasoning(),
+        model=selected_model,
+        **_temperature(0, selected_model),
+        **_reasoning(selected_model),
         messages=[{"role": "user", "content": prompt}],
         **extra,
     )
