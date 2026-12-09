@@ -333,6 +333,16 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
     setTranscript("");
   }
 
+  function clearWorkspace() {
+    clearTranscript();
+    setManualQ("");
+    setQuestion("");
+    setAnswer("");
+    setQaLog([]);
+    historyRef.current = [];
+    setStatus(streamRef.current ? "Listening…" : "Cleared.");
+  }
+
   function handleEndSession() {
     if (!qaLog.length && !question && !answer) return;
     if (window.confirm("End this interview session and clear the screen? (All questions and answers remain preserved in your Interview History)")) {
@@ -762,7 +772,7 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
           onClick={micActive ? stopListening : () => startListening("mic")}>
           {micActive ? (listening ? "Stop mic" : "Cancel mic") : "Mic"}
         </button>}
-        <button className="hud-pill" onClick={clearTranscript} title={hoverTitle("Clear transcript")}>Clear</button>
+        <button className="hud-pill" onClick={clearWorkspace} title={hoverTitle("Clear transcript, question, and answers")}>Clear</button>
         {desktop?.captureScreen && <button className="hud-pill" disabled={busy} onClick={captureAndAnswerScreen}
           title={hoverTitle("Capture screen and answer visible questions")}>Read screen</button>}
         <button className="hud-pill" onClick={() => setShowHistoryModal(true)} title={hoverTitle("Interview Question History & Prep")}>
