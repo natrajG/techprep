@@ -14,7 +14,7 @@ test("transcription uploads only audio to the same-origin API with authenticatio
     assert.equal(request.body.get("audio").type, "audio/webm");
     return Response.json({ text: "Call audio" });
   }, storage);
-  assert.equal(text, "Call audio");
+  assert.deepEqual(text, { text: "Call audio", directQuestion: false });
 });
 
 test("network failures explain server, connection, and certificate requirements", async () => {
@@ -43,7 +43,7 @@ test("expired sessions notify the UI and stop treating an error as a transcript"
 
 test("empty speech is valid but a malformed successful response is not", async () => {
   const { transcribeAudio } = await transcription;
-  assert.equal(await transcribeAudio("", audio, async () => Response.json({ text: "" }), storage), "");
+  assert.deepEqual(await transcribeAudio("", audio, async () => Response.json({ text: "" }), storage), { text: "", directQuestion: false });
   await assert.rejects(transcribeAudio("", audio, async () => Response.json({}), storage), /invalid response/);
 });
 

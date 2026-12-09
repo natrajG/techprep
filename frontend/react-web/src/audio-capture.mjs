@@ -6,6 +6,25 @@ export function captureSystemAudio(mediaDevices, useDeviceInput) {
     : mediaDevices.getDisplayMedia({ audio: true, video: true });
 }
 
+export async function captureMicrophone(mediaDevices, monitorIsDefault = false, isCurrent = () => true) {
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  if (!monitorIsDefault) return mediaDevices.getUserMedia({ audio, video: false });
+  // Linux Listen routes the default PulseAudio input to a monitor. Request an explicit mic instead.
+  const physical = devices => devices.find(d => d.kind === "audioinput" && d.deviceId &&
+    !["default", "communications"].includes(d.deviceId) && d.label &&
+    !/monitor|loopback|stereo mix/i.test(d.label));
+  let devices = await mediaDevices.enumerateDevices();
+  if (isCurrent() && !physical(devices) && devices.some(d => d.kind === "audioinput" && !d.label)) {
+    const permission = await mediaDevices.getUserMedia({ audio: true, video: false });
+    try { devices = await mediaDevices.enumerateDevices(); }
+    finally { permission.getTracks().forEach(track => track.stop()); }
+  }
+  if (!isCurrent()) throw new Error("Microphone capture cancelled.");
+  const input = physical(devices);
+  if (!input) throw new Error("No microphone input found. Connect a microphone and allow microphone access.");
+  return mediaDevices.getUserMedia({ audio: { ...audio, deviceId: { exact: input.deviceId } }, video: false });
+}
+
 export function startChunkRecorder({
   stream, analyser, onChunk, onSilence, onError,
   onActivity = () => {}, onPause = () => {},

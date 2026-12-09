@@ -33,6 +33,8 @@
     "files": [
       "main.js",
       "preload.js",
+      "assessment-preload.js",
+      "assessment-bridge.js",
       "capture-protection.js",
       "overlay-window.js",
       "server-url.js",

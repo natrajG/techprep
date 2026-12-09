@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "TechPrep Screen Assessment",
+  "version": "1.0.0",
+  "description": "Send organizer-enabled assessment text to a paired TechPrep desktop window.",
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "action": { "default_popup": "popup.html", "default_title": "TechPrep Screen Assessment" }
+}

@@ -12,4 +12,5 @@ contextBridge.exposeInMainWorld("desktop", {
   minimize: () => ipcRenderer.invoke("minimize"),
   close: () => ipcRenderer.invoke("close"),
   openExternal: (url) => ipcRenderer.invoke("open-external", url),
+  openAssessment: () => ipcRenderer.invoke("open-assessment"),
 });

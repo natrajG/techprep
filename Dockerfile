@@ -24,6 +24,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN pip install -r services/api-fastapi/requirements.txt
 COPY services/api-fastapi/app services/api-fastapi/app
 COPY --from=web /build/dist frontend/react-web/dist
+COPY browser-extension/assessment /tmp/techprep-assessment-extension
+RUN python -m zipfile -c frontend/react-web/dist/techprep-assessment-extension.zip /tmp/techprep-assessment-extension
 # Named volumes inherit this ownership on first use, so the non-root user can write its database.
 RUN useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin techprep \
     && mkdir -p /data /releases && chown techprep:techprep /data

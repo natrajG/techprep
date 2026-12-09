@@ -8,6 +8,7 @@
 !frontend/react-web/public/**
 !services/api-fastapi/requirements.txt
 !services/api-fastapi/app/**
+!browser-extension/assessment/**
 **/__pycache__
 **/*.pyc
 **/.env*

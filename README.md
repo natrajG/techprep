@@ -165,6 +165,26 @@ is retained. Each file export uses a download credit. An active 24-hour unlock t
 The JD field inside the ATS panel is used for scoring and rewriting; missing qualifications should
 be supplied by the candidate, not copied from the job description.
 
+### Screen Assessment
+
+The desktop toolbar separates **Listen** (meeting/system audio) from **Mic** (your own voice).
+Select Mic, allow microphone access, and ask a question. A pause sends it through the same
+transcription and answer flow as Listen. Stop one source before starting the other. For typed
+questions, use the question field and **Answer**.
+
+**Screen Assessment (desktop, Chrome/Edge).** Load `browser-extension/assessment` as an unpacked
+extension in the browser's extensions developer mode. In a desktop build with Screen Assessment,
+sign in, click **Read screen → Pair browser extension**, open the extension on the assessment
+tab, paste the single-use code, and choose **Read visible questions**. Review the imported text in
+the ordinary desktop window before sending it to AI. An active TechPrep subscription is required
+to pair the extension and is checked again by the server before generating answers.
+Scroll and pair again for the next section. No screenshots, audio, or continuous reading are involved.
+
+Organizers enable individual HTTPS pages with `<meta name="techprep-assessment" content="allow-ai-answers">`
+in the page head and one `data-techprep-question` block per question (include all choice labels in
+that block). Unmarked pages are not supported. Use plain visible HTML text in the top frame; visual
+questions and partially visible blocks are flagged rather than answered.
+
 ### Production HTTPS deployment
 
 In production, TechPrep is deployed with automatic publicly-trusted TLS via Caddy (see `infra/lightsail/Caddyfile`).

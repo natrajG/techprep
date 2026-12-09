@@ -1,6 +1,32 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startChunkRecorder, captureSystemAudio } from "./audio-capture.mjs";
+import { startChunkRecorder, captureSystemAudio, captureMicrophone } from "./audio-capture.mjs";
+
+test("Mic requests audio only and never opens a display picker", async () => {
+  const devices = { getUserMedia: async options => options };
+  assert.deepEqual(await captureMicrophone(devices), {
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false,
+  });
+});
+
+test("Linux Mic selects an explicit input rather than the Listen monitor", async () => {
+  let devices = ["default", "monitor", "mic"].map((deviceId, i) => ({
+    kind: "audioinput", deviceId, label: ["Default", "Monitor of speakers", "USB headset"][i],
+  }));
+  const media = { enumerateDevices: async () => devices, getUserMedia: async options => options };
+  assert.deepEqual((await captureMicrophone(media, true)).audio.deviceId, { exact: "mic" });
+  devices = devices.slice(0, 2);
+  await assert.rejects(captureMicrophone(media, true), /No microphone input/);
+});
+
+test("cancelling during Linux microphone permission releases the probe and does not record", async () => {
+  let stopped = false, calls = 0, active = true;
+  const media = { enumerateDevices: async () => [{ kind: "audioinput", label: "" }],
+    getUserMedia: async () => { calls++; active = false; return {getTracks: () => [{stop: () => { stopped = true; }}]}; } };
+  await assert.rejects(captureMicrophone(media, true, () => active), /cancelled/);
+  assert.equal(calls, 1);
+  assert.equal(stopped, true);
+});
 
 test("display capture requests system audio without microphone processing constraints", async () => {
   const stream = {};

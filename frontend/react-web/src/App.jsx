@@ -5,7 +5,7 @@ import CaptureProtectionSettings from "./CaptureProtectionSettings";
 import DesktopDownload from "./DesktopDownload";
 import { authFetch } from "./auth.mjs";
 import { transcribeAudio } from "./transcription.mjs";
-import { startChunkRecorder, captureSystemAudio } from "./audio-capture.mjs";
+import { startChunkRecorder, captureSystemAudio, captureMicrophone } from "./audio-capture.mjs";
 import AnswerContent from "./AnswerContent";
 import Icon from "./Icon";
 import { isAcknowledgement } from "./speech-filter.mjs";
@@ -74,6 +74,7 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
   const [qaLog, setQaLog] = useState([]);
   const [listening, setListening] = useState(false);
   const [captureStarting, setCaptureStarting] = useState(false);
+  const [captureMode, setCaptureMode] = useState("system");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const historyRef = useRef([]);
@@ -378,13 +379,15 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
     });
   }
 
-  async function startListening() {
+  async function startListening(mode = "system") {
     if (startingRef.current || streamRef.current) return;
     if (subExpired) {
       handleRenewClick();
       return;
     }
     startingRef.current = true;
+    const mic = mode === "mic";
+    setCaptureMode(mode);
     setCaptureStarting(true);
     const captureSession = ++captureSessionRef.current;
     transcriptEpochRef.current++;
@@ -393,15 +396,17 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
     autoAnswerPendingRef.current = null;
     let system;
     try {
-      if (useDeviceInput && !/\.monitor$/.test(desktop.audioSource)) {
+      if (!mic && useDeviceInput && !/\.monitor$/.test(desktop.audioSource)) {
         throw new Error("System audio monitor is unavailable. Check the default output device and restart TechPrep.");
       }
-      system = await captureSystemAudio(navigator.mediaDevices, useDeviceInput);
+      system = mic
+        ? await captureMicrophone(navigator.mediaDevices, useDeviceInput, () => captureSession === captureSessionRef.current)
+        : await captureSystemAudio(navigator.mediaDevices, useDeviceInput);
       if (captureSession !== captureSessionRef.current) {
         system.getTracks().forEach((track) => track.stop());
         return;
       }
-      if (!system.getAudioTracks().length) throw new Error("No system audio was shared.");
+      if (!system.getAudioTracks().length) throw new Error(mic ? "No microphone audio available." : "No system audio was shared.");
       system.getVideoTracks().forEach((track) => { track.enabled = false; });
       sourceStreamsRef.current = [system];
       const audioTracks = system.getAudioTracks();
@@ -409,7 +414,7 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
       audioTracks.forEach((track) => {
         track.onended = () => {
           stopListening();
-          setStatus("Audio source ended. Check the meeting's speaker output and restart Listen.");
+          setStatus(mic ? "Microphone disconnected. Reconnect it and select Mic." : "Audio source ended. Check the meeting's speaker output and restart Listen.");
         };
       });
       audioCtxRef.current = new AudioContext();
@@ -438,7 +443,7 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
         onPause: () => queueAutoAnswer(captureSession),
         onSilence: () => {
           if (captureSession === captureSessionRef.current && streamRef.current) {
-            setStatus(desktop?.platform === "win32"
+            setStatus(mic ? "No voice detected. Check that your microphone is not muted." : desktop?.platform === "win32"
               ? "No system audio detected. Set the meeting speaker to the Windows default output and restart Listen."
               : "No shared audio detected. Check the selected audio source and restart Listen.");
           }
@@ -456,7 +461,7 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
       setListening(true);
       setControlsExpanded(false);
       setMenuOpen(false);
-      setStatus("Listening…");
+      setStatus(mic ? "Microphone on. Ask your question." : "Listening…");
     } catch (e) {
       system?.getTracks().forEach((track) => track.stop());
       if (captureSession !== captureSessionRef.current) return;
@@ -662,17 +667,28 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
         ? "The browser requires a screen/tab picker: choose the meeting tab and enable tab audio."
         : "Captures the configured audio source for transcription.";
   const answerFocused = listening && !controlsExpanded;
+  const capturing = listening || captureStarting;
+  const systemActive = capturing && captureMode === "system";
+  const micActive = capturing && captureMode === "mic";
 
   const panel = (
     <main className={`hud${desktop ? " hud-desktop" : ""}`} style={{ "--hud-opacity": opacity }}>
       {!answerFocused && (
       <div className={`hud-bar hud-controls-primary${desktop ? " hud-drag" : ""}`}>
-        <button className={`hud-pill hud-listen${listening ? " on" : ""}`} onClick={listening || captureStarting ? stopListening : startListening}
-          title={hoverTitle(listening ? "Stop listening" : captureStarting ? "Cancel capture setup" : "Listen to meeting tab")}>
-          <span className={`hud-dot${listening ? " live" : ""}`} />
-          {listening ? "Stop" : captureStarting ? "Cancel" : "Listen"}
+        <button className={`hud-pill hud-listen${systemActive ? " on" : ""}`} disabled={micActive}
+          onClick={systemActive ? stopListening : () => startListening("system")}
+          title={hoverTitle(systemActive ? "Stop system audio" : "Listen to meeting audio")}>
+          <span className={`hud-dot${systemActive ? " live" : ""}`} />
+          {systemActive ? (listening ? "Stop" : "Cancel") : "Listen"}
         </button>
+        {desktop && <button className={`hud-pill${micActive ? " on" : ""}`} disabled={systemActive}
+          aria-pressed={micActive} title={hoverTitle("Use your microphone to ask a question")}
+          onClick={micActive ? stopListening : () => startListening("mic")}>
+          {micActive ? (listening ? "Stop mic" : "Cancel mic") : "Mic"}
+        </button>}
         <button className="hud-pill" onClick={clearTranscript} title={hoverTitle("Clear transcript")}>Clear</button>
+        {desktop?.openAssessment && <button className="hud-pill" onClick={() =>
+          desktop.openAssessment().catch(e => setStatus(e.message))} title="Read questions from an organizer-enabled Chrome or Edge tab">Read screen</button>}
         <button className="hud-pill" onClick={() => setShowHistoryModal(true)} title={hoverTitle("Interview Question History & Prep")}>
           <Icon name="history" size={16} /> History
         </button>
@@ -853,7 +869,7 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
       <section className="hud-card hud-qa">
         {answerFocused && (
           <div className={`hud-focus-controls${desktop ? " hud-drag" : ""}`}>
-            <span className="hud-focus-label"><span className="hud-dot live" /> Listening</span>
+            <span className="hud-focus-label"><span className="hud-dot live" /> {micActive ? "Microphone on" : "Listening"}</span>
             <span className="hud-spacer" />
             <div className="hud-focus-actions">
               <button className="hud-listen on" onClick={stopListening}>Stop</button>

@@ -8,6 +8,7 @@ const { createCaptureProtection } = require("./capture-protection");
 const { createOverlayWindow } = require("./overlay-window");
 const { resolveAppUrl } = require("./server-url");
 const { createLogger } = require("./logger");
+const { startAssessmentBridge } = require("./assessment-bridge");
 
 const logger = createLogger(app.getPath("userData"));
 process.on("uncaughtException", (error) => logger.error("uncaughtException:", error));
@@ -98,6 +99,8 @@ const HEALTH_URL = new URL("/health", APP_URL).href;
 let backend = null;
 let win = null;
 let overlay = null;
+let assessmentWin = null;
+let assessmentBridge = null;
 let loginWin = null;
 const protection = createCaptureProtection({
   platform: process.platform,
@@ -162,6 +165,7 @@ function createWindow() {
   // Stealth: hide the macOS Dock icon and Cmd+Tab entry while the HUD overlay is active.
   if (process.platform === "darwin" && app.dock) app.dock.hide();
   created.on("closed", () => {
+    assessmentWin?.close();
     if (win === created) { win = null; overlay = null; }
   });
   // Surface renderer-side errors/crashes into the persistent log file for support/debugging.
@@ -255,6 +259,38 @@ if (gotSingleInstanceLock) {
       requireOverlay(event);
       return overlay.restore(preference);
     });
+    ipcMain.handle("open-assessment", async event => {
+      requireOverlay(event);
+      if (new URL(event.senderFrame.url).origin !== APP_ORIGIN) throw new Error("Unexpected origin.");
+      if (assessmentWin) { assessmentWin.show(); assessmentWin.focus(); return; }
+      const target = new URL(APP_URL);
+      target.searchParams.set("assessment", "1");
+      const window = new BrowserWindow({
+        width: 760, height: 640, title: "TechPrep - Screen Assessment",
+        webPreferences: { preload: path.join(__dirname, "assessment-preload.js"), sandbox: true, contextIsolation: true },
+      });
+      assessmentWin = window;
+      window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      window.webContents.on("will-navigate", (e, url) => { if (url !== target.href) e.preventDefault(); });
+      window.on("closed", () => {
+        assessmentBridge?.close(); assessmentBridge = null; assessmentWin = null;
+      });
+      try { await window.loadURL(target.href); } catch (e) { if (!window.isDestroyed()) window.close(); throw e; }
+    });
+    function requireAssessment(event) {
+      if (!assessmentWin || event.sender !== assessmentWin.webContents ||
+          event.senderFrame !== event.sender.mainFrame || new URL(event.senderFrame.url).origin !== APP_ORIGIN) {
+        throw new Error("Only the assessment window can import questions.");
+      }
+    }
+    ipcMain.handle("assessment-pair", async event => {
+      requireAssessment(event);
+      const bridge = await startAssessmentBridge();
+      try { requireAssessment(event); } catch (e) { bridge.close(); throw e; }
+      assessmentBridge?.close(); assessmentBridge = bridge;
+      return bridge.code;
+    });
+    ipcMain.handle("assessment-take", event => { requireAssessment(event); return assessmentBridge?.take(); });
     ipcMain.handle("get-content-protection", (event) => {
       requireOverlay(event);
       return protection.getState();
