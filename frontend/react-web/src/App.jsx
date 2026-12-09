@@ -644,6 +644,82 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
     }
   }
 
+  async function captureAndAnswerScreen() {
+    if (busyRef.current) return;
+    if (subExpired) {
+      handleRenewClick();
+      return;
+    }
+    if (!desktop || typeof desktop.captureScreen !== "function") {
+      setStatus("Screen capture requires the updated desktop app.");
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    setStatus("Capturing screen…");
+    let answerStarted = false;
+    function beginScreenAnswer() {
+      if (answerStarted) return;
+      answerStarted = true;
+      setQaLog((log) => (question && answer ? [...log, { question, answer, timestamp: Date.now() }] : log));
+      setQuestion("Screen questions");
+      setAnswer("");
+      setStatus("Reading screen & generating answers…");
+    }
+    try {
+      const image = await desktop.captureScreen();
+      beginScreenAnswer();
+      const r = await authFetch(`${API}/api/v1/screen-answer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image, resume, job_description: jd }),
+      }, fetch, localStorage, notifyExpired);
+      if (!r.ok) {
+        const detail = (await r.json().catch(() => ({}))).detail;
+        throw new Error(`HTTP ${r.status}: ${detail || r.statusText}`);
+      }
+      if (!r.body) throw new Error("Answer stream did not start.");
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      let failed = false;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const events = buf.split("\n\n");
+        buf = events.pop();
+        for (const ev of events) {
+          const evName = ev.match(/^event: (.*)$/m)?.[1];
+          const data = ev.match(/^data: (.*)$/m)?.[1];
+          if (data == null) continue;
+          const val = JSON.parse(data);
+          if (evName === "question" && val) setQuestion(val);
+          else if (evName === "error") {
+            failed = true;
+            setAnswer((a) => a + val);
+            setStatus("Could not read screen questions.");
+          } else if (!evName) {
+            setAnswer((a) => a + val);
+          }
+        }
+      }
+      if (!failed) setStatus("Screen answers ready.");
+    } catch (e) {
+      beginScreenAnswer();
+      setStatus("Could not read screen.");
+      if (e.message && (e.message.includes("402") || e.message.toLowerCase().includes("subscription"))) {
+        setSubExpired(true);
+        setAnswer("⚠️ Subscription expired or call allowance used. Please renew access to continue.");
+      } else {
+        setAnswer("Error: " + e.message);
+      }
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
   function handleRenewClick() {
     if (desktop && typeof desktop.openExternal === "function") {
       const publicOrigin = window.location.origin;
@@ -687,8 +763,8 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
           {micActive ? (listening ? "Stop mic" : "Cancel mic") : "Mic"}
         </button>}
         <button className="hud-pill" onClick={clearTranscript} title={hoverTitle("Clear transcript")}>Clear</button>
-        {desktop?.openAssessment && <button className="hud-pill" onClick={() =>
-          desktop.openAssessment().catch(e => setStatus(e.message))} title="Read questions from an organizer-enabled Chrome or Edge tab">Read screen</button>}
+        {desktop?.captureScreen && <button className="hud-pill" disabled={busy} onClick={captureAndAnswerScreen}
+          title={hoverTitle("Capture screen and answer visible questions")}>Read screen</button>}
         <button className="hud-pill" onClick={() => setShowHistoryModal(true)} title={hoverTitle("Interview Question History & Prep")}>
           <Icon name="history" size={16} /> History
         </button>

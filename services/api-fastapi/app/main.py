@@ -684,6 +684,74 @@ async def assessment_answers(req: AssessmentBatch, request: Request, user: str =
     return {"answers": answers}
 
 
+class ScreenAnswerRequest(BaseModel):
+    image: str = Field(..., min_length=32, max_length=6_000_000)
+    resume: str = Field("", max_length=15000)
+    job_description: str = Field("", max_length=10000)
+
+
+SCREEN_ANSWER_PROMPT = (
+    "Read every visible question, multiple-choice question, or coding problem shown in this screenshot. "
+    "Ignore browser tabs, toolbars, video tiles, and unrelated UI chrome. "
+    "Answer each visible question clearly and concisely in order: "
+    "for multiple-choice questions, state the correct option and a brief reason; "
+    "for coding problems, give clean working code first; "
+    "for conceptual questions, answer in 2-4 concise sentences. "
+    "If no question is visible on the screen, reply briefly that no question was found."
+)
+
+
+@app.post("/api/v1/screen-answer", dependencies=[Depends(rate_limit.ai_access)])
+async def screen_answer(
+    req: ScreenAnswerRequest, request: Request, user: str = Depends(subscriptions.require_subscription)
+) -> StreamingResponse:
+    if not req.image.startswith(("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")):
+        raise HTTPException(422, "Invalid screenshot format.")
+    await start_call(request, user)
+    usage = UsageWriter(user)
+    system = SYSTEM_PROMPT.format(
+        resume=req.resume or "(not provided)",
+        job_description=req.job_description or "(not provided)",
+    )
+
+    async def events():
+        yield f"event: question\ndata: {json.dumps('Screen questions')}\n\n"
+        full_tokens: list[str] = []
+        stream_failed = False
+        try:
+            async for token in llm.stream_vision_chat(system, req.image, SCREEN_ANSWER_PROMPT, on_usage=usage):
+                full_tokens.append(token)
+                yield f"data: {json.dumps(token)}\n\n"
+        except Exception as e:
+            stream_failed = True
+            if settings.production():
+                logger.exception("Screen answer LLM request failed")
+                text = "[The assistant is temporarily unavailable. Please try again.]"
+            else:
+                msg = getattr(e, "message", None) or str(e)
+                text = f"[LLM error: {type(e).__name__}: {msg}]"
+            yield f"event: error\ndata: {json.dumps(text)}\n\n"
+        await usage.flush()
+        answered_text = "".join(full_tokens).strip()
+        if not stream_failed and answered_text:
+            try:
+                await run_in_threadpool(
+                    history_module.save_interview_event,
+                    user,
+                    "ANSWER",
+                    "",
+                    "Screen questions",
+                    answered_text,
+                    "",
+                    "",
+                )
+            except Exception:
+                logger.exception("Could not persist screen answer event")
+        yield "event: done\ndata: \"\"\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream")
+
+
 @app.post("/api/v1/answer", dependencies=[Depends(rate_limit.ai_access)])
 async def answer(
     req: AnswerRequest, request: Request, user: str = Depends(subscriptions.require_subscription)

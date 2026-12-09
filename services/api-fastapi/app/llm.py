@@ -82,6 +82,40 @@ async def stream_chat(
             yield chunk.choices[0].delta.content
 
 
+async def stream_vision_chat(
+    system: str,
+    image_data_url: str,
+    user_prompt: str,
+    on_usage: UsageRecorder | None = None,
+    model: str = ANSWER_MODEL,
+) -> AsyncIterator[str]:
+    c = client()
+    if c is None:
+        yield "[OPENAI_API_KEY not set — configure it in .env to get real answers]"
+        return
+    stream = await c.chat.completions.create(
+        model=model,
+        stream=True,
+        stream_options={"include_usage": True},
+        **_temperature(0.2, model),
+        **_reasoning(model),
+        messages=[
+            {"role": "system", "content": system},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": user_prompt},
+                    {"type": "image_url", "image_url": {"url": image_data_url, "detail": "high"}},
+                ],
+            },
+        ],
+    )
+    async for chunk in stream:
+        _record_usage(getattr(chunk, "usage", None), on_usage)
+        if chunk.choices and chunk.choices[0].delta.content:
+            yield chunk.choices[0].delta.content
+
+
 async def complete(
     prompt: str,
     json_mode: bool = False,

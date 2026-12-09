@@ -1,6 +1,6 @@
 // Desktop shell: a frameless, transparent, optionally always-on-top window that hosts the web UI.
 // It runs independently of any browser tab; capture protection is platform-dependent.
-const { app, BrowserWindow, ipcMain, session, desktopCapturer, dialog, net, shell, globalShortcut } = require("electron");
+const { app, BrowserWindow, ipcMain, session, desktopCapturer, dialog, net, shell, globalShortcut, screen } = require("electron");
 const { spawn, execFileSync } = require("child_process");
 const path = require("path");
 const os = require("os");
@@ -258,6 +258,21 @@ if (gotSingleInstanceLock) {
     ipcMain.handle("initialize-content-protection", (event, preference) => {
       requireOverlay(event);
       return overlay.restore(preference);
+    });
+    ipcMain.handle("capture-screen", async (event) => {
+      requireOverlay(event);
+      if (new URL(event.senderFrame.url).origin !== APP_ORIGIN) throw new Error("Unexpected origin.");
+      const targetDisplay = screen?.getDisplayMatching ? screen.getDisplayMatching(win.getBounds()) : null;
+      const sources = await desktopCapturer.getSources({
+        types: ["screen"],
+        thumbnailSize: { width: 1920, height: 1080 },
+      });
+      if (!sources.length) throw new Error("No screen source is available to capture.");
+      const matched = (targetDisplay && sources.find((s) => String(s.display_id) === String(targetDisplay.id))) || sources[0];
+      if (!matched.thumbnail || matched.thumbnail.isEmpty()) {
+        throw new Error("Screen capture returned an empty image. Check Screen Recording permissions in system settings.");
+      }
+      return `data:image/jpeg;base64,${matched.thumbnail.toJPEG(85).toString("base64")}`;
     });
     ipcMain.handle("open-assessment", async event => {
       requireOverlay(event);

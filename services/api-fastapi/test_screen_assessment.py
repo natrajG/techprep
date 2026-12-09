@@ -35,3 +35,32 @@ class AssessmentTests(unittest.IsolatedAsyncioTestCase):
         for questions in ([], [""], ["a" * 3501]):
             with self.assertRaises(ValidationError):
                 main.AssessmentBatch(questions=questions)
+
+    async def test_screen_answer_validates_image_and_streams_tokens(self):
+        with self.assertRaises(HTTPException) as err:
+            await main.screen_answer(
+                main.ScreenAnswerRequest(image="not-an-image" * 5),
+                SimpleNamespace(state=SimpleNamespace(subscription={"id": 1})),
+                "tester",
+            )
+        self.assertEqual(err.exception.status_code, 422)
+
+        async def fake_stream(*args, **kwargs):
+            yield "Option B "
+            yield "is correct."
+
+        with patch.object(main, "start_call", new_callable=AsyncMock), patch.object(
+            main.llm, "stream_vision_chat", side_effect=fake_stream
+        ), patch.object(main.history_module, "save_interview_event"):
+            resp = await main.screen_answer(
+                main.ScreenAnswerRequest(image="data:image/jpeg;base64," + "A" * 40),
+                SimpleNamespace(state=SimpleNamespace(subscription={"id": 1})),
+                "tester",
+            )
+            chunks = []
+            async for chunk in resp.body_iterator:
+                chunks.append(chunk)
+            body = "".join(chunks)
+            self.assertIn("event: question", body)
+            self.assertIn("Option B ", body)
+            self.assertIn("event: done", body)

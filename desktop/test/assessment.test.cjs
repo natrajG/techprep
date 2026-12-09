@@ -20,3 +20,21 @@ test("desktop import requires a paired extension and delivers one ordered batch"
   assert.deepEqual(bridge.take(), questions);
   assert.throws(() => bridge.take(), /expired/);
 });
+
+test("preload exposes captureScreen for direct screen reading", async () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vm = require("node:vm");
+  let exposed;
+  const calls = [];
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../preload.js"), "utf8"), {
+    require: () => ({
+      contextBridge: { exposeInMainWorld: (_name, value) => { exposed = value; } },
+      ipcRenderer: { invoke: (...args) => { calls.push(args); return Promise.resolve("data:image/jpeg;base64,abc"); } },
+    }),
+    process: { platform: "darwin", env: {} },
+  });
+  const shot = await exposed.captureScreen();
+  assert.equal(shot, "data:image/jpeg;base64,abc");
+  assert.deepEqual(calls, [["capture-screen"]]);
+});
