@@ -44,6 +44,13 @@ def _esc(value: str) -> str:
     return html.escape(value or "", quote=False)
 
 
+def _job_heading(job: dict, *, with_dates: bool = True) -> str:
+    parts = [(job.get(key) or "").strip() for key in ("title", "company")]
+    title = " — ".join(part for part in parts if part)
+    dates = (job.get("dates") or "").strip()
+    return f"{title} ({dates})".strip() if with_dates and dates else title
+
+
 def render_html(data: dict) -> str:
     """`data` follows the RebuiltResume schema: name, contact, summary, experience[], education[],
     certifications[], skills[]."""
@@ -59,7 +66,7 @@ def render_html(data: dict) -> str:
         parts.append("<h2>Experience</h2>")
         for job in data["experience"]:
             parts.append(
-                f"<div class='entry-row'><span class='entry-title'>{_esc(job.get('title', ''))} — {_esc(job.get('company', ''))}</span>"
+                f"<div class='entry-row'><span class='entry-title'>{_esc(_job_heading(job, with_dates=False))}</span>"
                 f"<span class='entry-meta'>{_esc(job.get('dates', ''))}</span></div>"
             )
             bullets = job.get("bullets") or []
@@ -106,7 +113,7 @@ def render_docx(data: dict) -> bytes:
     if data.get("experience"):
         doc.add_heading("Experience", level=1)
         for job in data["experience"]:
-            heading = f"{job.get('title', '')} — {job.get('company', '')} ({job.get('dates', '')})"
+            heading = _job_heading(job)
             p = doc.add_paragraph()
             p.add_run(heading).bold = True
             for bullet in job.get("bullets") or []:
@@ -150,7 +157,7 @@ def render_rtf(data: dict) -> bytes:
     if data.get("experience"):
         lines.append(r"\b Experience\b0\par")
         for job in data["experience"]:
-            heading = f"{job.get('title', '')} — {job.get('company', '')} ({job.get('dates', '')})"
+            heading = _job_heading(job)
             lines.append(rf"\b {_rtf_escape(heading)}\b0\par")
             for bullet in job.get("bullets") or []:
                 lines.append(rf"\tab \bullet {_rtf_escape(bullet)}\par")

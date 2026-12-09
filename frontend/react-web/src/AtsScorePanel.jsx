@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Dialog from "./Dialog";
 import Icon from "./Icon";
 import { fetchResumePaymentPlans } from "./admin.mjs";
@@ -61,6 +61,12 @@ export default function AtsScorePanel({
   const [downloadError, setDownloadError] = useState("");
   const [facts, setFacts] = useState({}); // category -> user-supplied text, answering facts_needed prompts
   const [jdText, setJdText] = useState(jd || "");
+  const jdField = useRef(null);
+  const jdBusy = status === "loading" || rebuildStatus === "loading" || ["loading", "verifying"].includes(payStatus);
+  const editJd = <button type="button" style={styles.secondaryBtn} disabled={jdBusy}
+    onClick={() => { jdField.current?.focus(); jdField.current?.scrollIntoView({ block: "center" }); }}>
+    Edit job description
+  </button>;
   const [plans, setPlans] = useState([]);
   useEffect(() => {
     fetchResumePaymentPlans(API, fetch, localStorage, notifyExpired)
@@ -228,10 +234,11 @@ export default function AtsScorePanel({
           <label style={{ ...styles.hint, display: "block", marginBottom: 8, color: "#e2e8f0" }}>
             Target Job Description (used for JD-aligned rebuild)
             <textarea
+              ref={jdField}
               rows={4}
               style={{ ...styles.factsInput, width: "100%", boxSizing: "border-box", marginTop: 6 }}
               maxLength={20000}
-              disabled={status === "loading" || rebuildStatus === "loading" || payStatus === "verifying"}
+              disabled={jdBusy}
               placeholder="Paste target job description / requirements..."
               value={jdText}
               onChange={(e) => {
@@ -322,6 +329,7 @@ export default function AtsScorePanel({
 
               <div style={styles.ctaRow}>
                 <button style={styles.secondaryBtn} onClick={onClose}>Continue With Existing Resume — Free</button>
+                {rebuildStatus !== "done" && editJd}
                 {rebuildStatus !== "done" && (
                   <button
                     style={styles.primaryBtn}
@@ -392,7 +400,8 @@ export default function AtsScorePanel({
                       {rebuilt.preview.experience.map((job, i) => (
                         <div key={i} style={{ marginBottom: 8 }}>
                           <p style={{ ...styles.hint, fontWeight: 700, color: "#e2e8f0" }}>
-                            {job.title} — {job.company} ({job.dates})
+                            {[job.title?.trim(), job.company?.trim()].filter(Boolean).join(" — ")}
+                            {job.dates?.trim() && ` (${job.dates.trim()})`}
                           </p>
                           <ul style={styles.issuesList}>
                             {job.bullets.map((bullet, j) => (
@@ -438,6 +447,7 @@ export default function AtsScorePanel({
                     </>
                   )}
 
+                  {editJd}
                   {!rebuilt.locked && (entitlement?.entitlement_expires_at || entitlement?.download_credits_remaining > 0) ? (
                     <div style={styles.downloadRow}>
                       <button
