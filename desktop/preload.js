@@ -13,5 +13,6 @@ contextBridge.exposeInMainWorld("desktop", {
   close: () => ipcRenderer.invoke("close"),
   openExternal: (url) => ipcRenderer.invoke("open-external", url),
   captureScreen: () => ipcRenderer.invoke("capture-screen"),
+  requestMicAccess: () => ipcRenderer.invoke("request-mic-access"),
   openAssessment: () => ipcRenderer.invoke("open-assessment"),
 });

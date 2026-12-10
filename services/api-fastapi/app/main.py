@@ -128,6 +128,11 @@ _DIRECT_DEFINITION = re.compile(
     r"redis|postgresql|machine learning|dependency injection|an api|a rest api)[?.!]?",
     re.IGNORECASE,
 )
+_INTERVIEW_QUESTION_START = re.compile(
+    r"^(?:what|how|why|when|where|which|explain|describe|compare|tell me|walk me through|"
+    r"can you|could you|have you|do you|did you|would you)\b",
+    re.IGNORECASE,
+)
 _QUESTION_SIGNAL = re.compile(
     r"\b(how|why|what|when|where|which|explain|difference|compare|implement|design|write|build|create|optimi[sz]e|"
     r"debug|fix|solve|walk me through|can you|could you|would you|should i)\b|\?",
@@ -652,7 +657,16 @@ async def transcribe(
         return {"text": ""}
     await start_call(request, user)
     text = await llm.transcribe(audio.filename or "chunk.webm", data)
-    return {"text": text, "direct_question": bool(_DIRECT_DEFINITION.fullmatch(_normalize_spaces(text)))}
+    norm = _normalize_spaces(text)
+    det = _deterministic_classification(norm, user)
+    is_direct = (det is not None and det.decision == "ANSWER") or (
+        det is None
+        and not norm.endswith(("...", ","))
+        and not _WAIT_SUFFIX.search(norm.lower())
+        and len(norm.split()) >= 4
+        and (norm.endswith("?") or bool(_INTERVIEW_QUESTION_START.search(norm)))
+    )
+    return {"text": text, "direct_question": is_direct}
 
 
 class AssessmentBatch(BaseModel):

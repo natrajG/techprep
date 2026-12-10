@@ -44,6 +44,7 @@ async function boot({
   const errors = [];
   const healthRequests = [];
   const permissions = {};
+  const micAccess = { status: "not-determined", grant: true, asks: 0 };
   class Window extends EventEmitter {
     constructor(options) {
       super();
@@ -74,9 +75,14 @@ async function boot({
     ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
     session: { defaultSession: {
       clearCache: async () => {},
+      setPermissionCheckHandler(handler) { permissions.check = handler; },
       setPermissionRequestHandler(handler) { permissions.request = handler; },
       setDisplayMediaRequestHandler(handler) { permissions.display = handler; },
     } },
+    systemPreferences: {
+      getMediaAccessStatus: () => micAccess.status,
+      askForMediaAccess: async () => { micAccess.asks++; return micAccess.grant; },
+    },
     desktopCapturer: { async getSources() {
       if (sourceError) throw sourceError;
       return sources;
@@ -101,7 +107,7 @@ async function boot({
     __dirname: path.dirname(mainPath), console, setTimeout, URL, AbortSignal,
   });
   await new Promise(setImmediate);
-  return { app, handlers, windows, errors, healthRequests, permissions, shortcuts };
+  return { app, handlers, windows, errors, healthRequests, permissions, shortcuts, micAccess };
 }
 
 test("remote HTTPS checks the configured server using Chromium certificate trust", async () => {
@@ -339,5 +345,14 @@ test("preload retains existing controls and exposes narrow capture IPC methods",
   await exposed.loginSucceeded();
   await exposed.signOut();
   assert.deepEqual(calls.slice(-2), [["login-succeeded"], ["sign-out"]]);
-  for (const name of ["setAlwaysOnTop", "minimize", "close", "openExternal"]) assert.equal(typeof exposed[name], "function");
+  for (const name of ["setAlwaysOnTop", "minimize", "close", "openExternal", "captureScreen", "requestMicAccess"]) assert.equal(typeof exposed[name], "function");
+});
+
+test("macOS request-mic-access prompts TCC and surfaces denial cleanly", async () => {
+  const bootMac = await boot({ platform: "darwin", release: "24.0.0" });
+  const overlay = signIn(bootMac);
+  assert.equal(await bootMac.handlers.get("request-mic-access")(sender(overlay)), true);
+  assert.equal(bootMac.micAccess.asks, 1);
+  bootMac.micAccess.grant = false;
+  await assert.rejects(bootMac.handlers.get("request-mic-access")(sender(overlay)), /Microphone access denied/);
 });

@@ -1,6 +1,6 @@
 // Desktop shell: a frameless, transparent, optionally always-on-top window that hosts the web UI.
 // It runs independently of any browser tab; capture protection is platform-dependent.
-const { app, BrowserWindow, ipcMain, session, desktopCapturer, dialog, net, shell, globalShortcut, screen } = require("electron");
+const { app, BrowserWindow, ipcMain, session, desktopCapturer, dialog, net, shell, globalShortcut, screen, systemPreferences } = require("electron");
 const { spawn, execFileSync } = require("child_process");
 const path = require("path");
 const os = require("os");
@@ -216,6 +216,11 @@ if (gotSingleInstanceLock) {
     } catch (error) {
       logger.warn("Could not clear session cache:", error);
     }
+    ses.setPermissionCheckHandler((wc, permission, requestingOrigin) => {
+      return !!win && !win.isDestroyed() && wc === win.webContents &&
+        requestingOrigin === APP_ORIGIN &&
+        ["media", "display-capture"].includes(permission);
+    });
     ses.setPermissionRequestHandler((wc, permission, cb, details) => {
       cb(!!win && !win.isDestroyed() && wc === win.webContents &&
         details.isMainFrame && details.requestingUrl.startsWith(`${APP_ORIGIN}/`) &&
@@ -258,6 +263,16 @@ if (gotSingleInstanceLock) {
     ipcMain.handle("initialize-content-protection", (event, preference) => {
       requireOverlay(event);
       return overlay.restore(preference);
+    });
+    ipcMain.handle("request-mic-access", async (event) => {
+      requireOverlay(event);
+      if (process.platform !== "darwin" || !systemPreferences?.askForMediaAccess) return true;
+      if (systemPreferences.getMediaAccessStatus?.("microphone") === "granted") return true;
+      const granted = await systemPreferences.askForMediaAccess("microphone");
+      if (!granted) {
+        throw new Error("Microphone access denied. Enable TechPrep in System Settings > Privacy & Security > Microphone.");
+      }
+      return true;
     });
     ipcMain.handle("capture-screen", async (event) => {
       requireOverlay(event);

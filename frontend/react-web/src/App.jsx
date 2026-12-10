@@ -406,6 +406,9 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
     autoAnswerPendingRef.current = null;
     let system;
     try {
+      if (mic && typeof desktop?.requestMicAccess === "function") {
+        await desktop.requestMicAccess();
+      }
       if (!mic && useDeviceInput && !/\.monitor$/.test(desktop.audioSource)) {
         throw new Error("System audio monitor is unavailable. Check the default output device and restart TechPrep.");
       }
