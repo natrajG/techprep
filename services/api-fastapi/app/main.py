@@ -656,7 +656,9 @@ async def transcribe(
         logger.info("transcribe.skip_small_chunk user=%s bytes=%d threshold=%d", user, len(data), MIN_AUDIO_BYTES)
         return {"text": ""}
     await start_call(request, user)
+    stt_started = time.perf_counter()
     text = await llm.transcribe(audio.filename or "chunk.webm", data)
+    stt_ms = int((time.perf_counter() - stt_started) * 1000)
     norm = _normalize_spaces(text)
     det = _deterministic_classification(norm, user)
     is_direct = (det is not None and det.decision == "ANSWER") or (
@@ -665,6 +667,10 @@ async def transcribe(
         and not _WAIT_SUFFIX.search(norm.lower())
         and len(norm.split()) >= 4
         and (norm.endswith("?") or bool(_INTERVIEW_QUESTION_START.search(norm)))
+    )
+    logger.info(
+        "transcribe.done user=%s bytes=%d stt_ms=%d direct=%s tlen=%d",
+        user, len(data), stt_ms, is_direct, len(norm),
     )
     return {"text": text, "direct_question": is_direct}
 
@@ -770,6 +776,7 @@ async def screen_answer(
 async def answer(
     req: AnswerRequest, request: Request, user: str = Depends(subscriptions.require_subscription)
 ) -> StreamingResponse:
+    req_started = time.perf_counter()
     record_usage = UsageWriter(user)
     manual_question = req.question.strip()
     if not manual_question and not req.transcript.strip():
@@ -838,9 +845,10 @@ async def answer(
             question = ""
             logger.info("answer.skip_duplicate user=%s scope=%s", user, session_scope)
 
+    classify_ms = int((time.perf_counter() - req_started) * 1000)
     logger.info(
-        "answer.classification user=%s decision=%s conf=%.2f source=%s qlen=%d tlen=%d",
-        user, extraction.decision, extraction.confidence, classifier, len(question), len(transcript_window),
+        "answer.classification user=%s decision=%s conf=%.2f source=%s classify_ms=%d qlen=%d tlen=%d",
+        user, extraction.decision, extraction.confidence, classifier, classify_ms, len(question), len(transcript_window),
     )
 
     system = SYSTEM_PROMPT.format(
@@ -882,6 +890,7 @@ async def answer(
         stream_failed = False
         question_sent = False
         prefix = ""
+        first_token_ms = -1
         stream_started = time.perf_counter()
         try:
             async for token in llm.stream_chat(system, question, history, on_usage=record_usage):
@@ -891,9 +900,10 @@ async def answer(
                     # Hold only the potential sentinel prefix, not a normal streaming answer.
                     if NO_ANSWER_SENTINEL.startswith(prefix.strip()):
                         continue
+                    first_token_ms = int((time.perf_counter() - stream_started) * 1000)
                     logger.info(
                         "answer.stream_started user=%s model=%s first_token_ms=%d",
-                        user, ANSWER_MODEL, int((time.perf_counter() - stream_started) * 1000),
+                        user, ANSWER_MODEL, first_token_ms,
                     )
                     yield f"event: question\ndata: {json.dumps(question)}\n\n"
                     question_sent = True
@@ -915,6 +925,11 @@ async def answer(
             yield f"event: error\ndata: {json.dumps(text)}\n\n"
         await record_usage.flush()
         answered_text = "".join(full_tokens).strip()
+        logger.info(
+            "answer.completed user=%s model=%s source=%s outcome=%s classify_ms=%d first_token_ms=%d total_ms=%d chars=%d",
+            user, ANSWER_MODEL, classifier, outcome, classify_ms, first_token_ms,
+            int((time.perf_counter() - req_started) * 1000), len(answered_text),
+        )
         is_saveable_answer = bool(answered_text and answered_text != NO_ANSWER_SENTINEL)
         if not stream_failed and not question_sent:
             if is_saveable_answer:
