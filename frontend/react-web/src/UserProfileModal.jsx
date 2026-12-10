@@ -25,6 +25,7 @@ export default function UserProfileModal({
   setResume,
   jd,
   setJd,
+  onSaveProfile,
   opacity,
   setOpacity,
   onTop,
@@ -37,6 +38,7 @@ export default function UserProfileModal({
   const [activeTab, setActiveTab] = useState("subscription"); // 'subscription' | 'profile' | 'settings' | 'download'
   const [showAtsScore, setShowAtsScore] = useState(false);
   const [resumeUploaded, setResumeUploaded] = useState(() => Boolean(localStorage.getItem("resume_uploaded_at")));
+  const [profileSaveState, setProfileSaveState] = useState(""); // "" | "saving" | "saved" | error string
 
   const hasActiveSub = subscription && subscription.status === "active";
   const timeLeftMinutes = subscription?.time_remaining_seconds
@@ -223,9 +225,36 @@ export default function UserProfileModal({
                     style={styles.textarea}
                     placeholder="Paste the job description, tech stack, or interviewer focus areas..."
                     value={jd}
-                    onChange={(e) => setJd(e.target.value)}
-                  />
+                  onChange={(e) => { setJd(e.target.value); setProfileSaveState(""); }}
+                />
                 </label>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 12 }}>
+                  <button
+                    type="button"
+                    style={styles.subscribeBtn}
+                    disabled={profileSaveState === "saving"}
+                    onClick={async () => {
+                      setProfileSaveState("saving");
+                      try {
+                        if (onSaveProfile) await onSaveProfile(resume, jd);
+                        else {
+                          localStorage.setItem("resume", resume);
+                          localStorage.setItem("jd", jd);
+                        }
+                        setProfileSaveState("saved");
+                      } catch (e) {
+                        setProfileSaveState(e?.message || "Could not save profile.");
+                      }
+                    }}
+                  >
+                    {profileSaveState === "saving" ? "Saving…" : "Save Resume & JD"}
+                  </button>
+                  {profileSaveState === "saved" && <span style={{ color: "#4ade80", fontSize: 13 }}>Saved ✓</span>}
+                  {profileSaveState && profileSaveState !== "saving" && profileSaveState !== "saved" && (
+                    <span style={{ color: "#f87171", fontSize: 13 }}>{profileSaveState}</span>
+                  )}
+                </div>
 
                 {desktop ? (
                   <p style={{ ...styles.hintText, marginTop: 14 }}>

@@ -13,7 +13,7 @@ export function shouldShowProfileOnboarding() {
 // empty, since the AI assistant relies on them for every answer. Fully optional/skippable —
 // resume & JD vary per interview, so this just surfaces the existing paste/upload controls
 // rather than forcing a one-time permanent profile.
-export default function ProfileOnboarding({ resume, setResume, jd, setJd, onClose }) {
+export default function ProfileOnboarding({ resume, setResume, jd, setJd, onSaveProfile, onClose }) {
   const [localResume, setLocalResume] = useState(resume);
   const [localJd, setLocalJd] = useState(jd);
 
@@ -25,6 +25,7 @@ export default function ProfileOnboarding({ resume, setResume, jd, setJd, onClos
   function saveAndContinue() {
     setResume(localResume);
     setJd(localJd);
+    onSaveProfile?.(localResume, localJd).catch(() => {});
     dismiss();
   }
 

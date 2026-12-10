@@ -18,6 +18,7 @@ import FeedbackModal from "./FeedbackModal";
 import RatingPopup from "./RatingPopup";
 import ResumeUploadButton from "./ResumeUploadButton";
 import ProfileOnboarding, { shouldShowProfileOnboarding } from "./ProfileOnboarding";
+import { getJobProfile, saveJobProfile } from "./job-profile.mjs";
 import InterviewHistory from "./InterviewHistory";
 import "./overlay.css";
 
@@ -240,6 +241,31 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
 
   useEffect(() => localStorage.setItem("resume", resume), [resume]);
   useEffect(() => localStorage.setItem("jd", jd), [jd]);
+  useEffect(() => {
+    let cancelled = false;
+    if (!currentUser) return () => {};
+    getJobProfile(API, fetch, localStorage, notifyExpired)
+      .then((profile) => {
+        if (cancelled || !profile) return;
+        if (!resume.trim() && profile.resume) {
+          setResume(profile.resume);
+          localStorage.setItem("resume_uploaded_at", localStorage.getItem("resume_uploaded_at") || String(Date.now()));
+        }
+        if (!jd.trim() && profile.jd) setJd(profile.jd);
+        if (profile.resume || profile.jd) setShowProfileOnboarding(false);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [currentUser]);
+
+  async function saveProfileContext(nextResume = resume, nextJd = jd) {
+    localStorage.setItem("resume", nextResume);
+    localStorage.setItem("jd", nextJd);
+    if (nextResume.trim()) {
+      localStorage.setItem("resume_uploaded_at", localStorage.getItem("resume_uploaded_at") || String(Date.now()));
+    }
+    await saveJobProfile(API, { resume: nextResume, jd: nextJd }, fetch, localStorage, notifyExpired);
+  }
   useEffect(() => localStorage.setItem("opacity", String(opacity)), [opacity]);
   // Follow the streaming answer unless the user has scrolled up to read earlier text. While
   // streaming, pace the auto-scroll (instead of jumping to the bottom on every token) so lines
@@ -901,6 +927,7 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
           setResume={setResume}
           jd={jd}
           setJd={setJd}
+          onSaveProfile={saveProfileContext}
           opacity={opacity}
           setOpacity={setOpacity}
           onTop={onTop}
@@ -965,6 +992,7 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
           setResume={setResume}
           jd={jd}
           setJd={setJd}
+          onSaveProfile={saveProfileContext}
           onClose={() => setShowProfileOnboarding(false)}
         />
       )}
