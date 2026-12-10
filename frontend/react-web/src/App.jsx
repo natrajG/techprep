@@ -72,6 +72,8 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
   // previous answer — it's appended below instead. Capped to the last entry (plus the
   // in-progress one) so the view doesn't grow unbounded during a long interview.
   const [qaLog, setQaLog] = useState([]);
+  const questionRef = useRef("");
+  const answerRef = useRef("");
   const [listening, setListening] = useState(false);
   const [captureStarting, setCaptureStarting] = useState(false);
   const [captureMode, setCaptureMode] = useState("system");
@@ -244,6 +246,13 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
   // stay on screen long enough to read before the view advances; once the answer finishes, snap
   // straight to the end so nothing is left out of view.
   useEffect(() => {
+    questionRef.current = question;
+  }, [question]);
+  useEffect(() => {
+    answerRef.current = answer;
+  }, [answer]);
+
+  useEffect(() => {
     const box = answerScrollRef.current;
     if (!box) return;
     if (!answer) {
@@ -336,11 +345,7 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
   function clearWorkspace() {
     clearTranscript();
     setManualQ("");
-    setQuestion("");
-    setAnswer("");
-    setQaLog([]);
-    historyRef.current = [];
-    setStatus(streamRef.current ? "Listening…" : "Cleared.");
+    setStatus(streamRef.current ? "Listening…" : "Transcript cleared.");
   }
 
   function handleEndSession() {
@@ -534,8 +539,12 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
     function beginAnswer(nextQuestion) {
       if (answerStarted) return;
       answerStarted = true;
+      const prevQ = questionRef.current;
+      const prevA = answerRef.current;
       // Ignored speech must not archive or clear the answer the user is still reading.
-      setQaLog((log) => (question && answer ? [...log, { question, answer, timestamp: Date.now() }] : log));
+      setQaLog((log) => (prevQ && prevA ? [...log, { question: prevQ, answer: prevA, timestamp: Date.now() }] : log));
+      questionRef.current = nextQuestion;
+      answerRef.current = "";
       setQuestion(nextQuestion);
       setAnswer("");
       setStatus("Preparing your answer…");
@@ -675,7 +684,11 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
     function beginScreenAnswer() {
       if (answerStarted) return;
       answerStarted = true;
-      setQaLog((log) => (question && answer ? [...log, { question, answer, timestamp: Date.now() }] : log));
+      const prevQ = questionRef.current;
+      const prevA = answerRef.current;
+      setQaLog((log) => (prevQ && prevA ? [...log, { question: prevQ, answer: prevA, timestamp: Date.now() }] : log));
+      questionRef.current = "Screen questions";
+      answerRef.current = "";
       setQuestion("Screen questions");
       setAnswer("");
       setStatus("Reading screen & generating answers…");
