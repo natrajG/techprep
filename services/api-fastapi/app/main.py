@@ -93,6 +93,12 @@ app.add_middleware(
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
 MIN_AUDIO_BYTES = int(os.getenv("MIN_TRANSCRIBE_AUDIO_BYTES", "500"))
 logger = logging.getLogger("techprep")
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s:%(name)s: %(message)s"))
+    logger.addHandler(_handler)
+logger.setLevel(logging.INFO)
+logger.propagate = False
 MIN_EXTRACT_CONFIDENCE = 0.72
 QUESTION_EXTRACT_MAX_CHARS = 1600
 QUESTION_EXTRACT_CONTEXT_TAIL = 260
@@ -131,6 +137,10 @@ _DIRECT_DEFINITION = re.compile(
 _INTERVIEW_QUESTION_START = re.compile(
     r"^(?:what|how|why|when|where|which|explain|describe|compare|tell me|walk me through|"
     r"can you|could you|have you|do you|did you|would you)\b",
+    re.IGNORECASE,
+)
+_LEADING_FILLER_RE = re.compile(
+    r"^(?:(?:ok(?:ay)?|hi|hello|hey|yeah|yes|so|well|um+|uh+|right|alright|continue|fine|sure|thanks?(?: you)?)[,.\s]+)+",
     re.IGNORECASE,
 )
 _QUESTION_SIGNAL = re.compile(
@@ -660,13 +670,14 @@ async def transcribe(
     text = await llm.transcribe(audio.filename or "chunk.webm", data)
     stt_ms = int((time.perf_counter() - stt_started) * 1000)
     norm = _normalize_spaces(text)
+    core = _LEADING_FILLER_RE.sub("", norm).strip()
     det = _deterministic_classification(norm, user)
     is_direct = (det is not None and det.decision == "ANSWER") or (
         det is None
         and not norm.endswith(("...", ","))
         and not _WAIT_SUFFIX.search(norm.lower())
-        and len(norm.split()) >= 4
-        and (norm.endswith("?") or bool(_INTERVIEW_QUESTION_START.search(norm)))
+        and len(core.split()) >= 4
+        and (norm.endswith("?") or bool(_INTERVIEW_QUESTION_START.search(core)))
     )
     logger.info(
         "transcribe.done user=%s bytes=%d stt_ms=%d direct=%s tlen=%d",

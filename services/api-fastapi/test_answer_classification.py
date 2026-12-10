@@ -302,3 +302,15 @@ class AnswerClassificationTests(unittest.IsolatedAsyncioTestCase):
         with patch("app.llm.stream_chat", fake_stream):
             response = await self._answer("u15", {"question": "What is a queue?"})
         self.assertIn("A concise answer.", response.text)
+
+    async def test_transcribe_marks_prefixed_questions_as_direct_question(self):
+        token = auth.issue_token("u16")
+        with patch("app.llm.transcribe", AsyncMock(return_value="Okay, what is a connector in Saviynt?")), \
+             patch("app.main.start_call", AsyncMock()):
+            res = await self.client.post(
+                "/api/v1/transcribe",
+                headers={"Authorization": f"Bearer {token}"},
+                files={"audio": ("chunk.webm", b"\x1a\x45\xdf\xa3" + b"0" * 600, "audio/webm")},
+            )
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()["direct_question"])

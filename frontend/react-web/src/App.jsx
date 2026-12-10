@@ -448,6 +448,7 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
       stopRecorderRef.current = startChunkRecorder({
         stream: destination.stream,
         analyser,
+        pauseMs: 1200,
         onCycleStart: () => transcriptEpochRef.current,
         onChunk: (blob, chunkEpoch, flushedOnQuiet) => {
           if (captureSession === captureSessionRef.current) sendChunk(blob, chunkEpoch, flushedOnQuiet, captureSession);
