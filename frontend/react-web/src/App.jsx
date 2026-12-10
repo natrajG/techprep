@@ -912,12 +912,12 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
         />
       )}
 
-      {!answerFocused && <div className="hud-bar hud-chips hud-controls-secondary">
+      <div className="hud-bar hud-chips hud-controls-secondary">
         <span className={`hud-eq${listening ? " live" : ""}`} aria-hidden>▮▮▮</span>
         {chips.length
           ? chips.map((c, i) => <span key={i} className="hud-chip">{c}</span>)
           : <span className="hud-muted">{status || "Live transcript will appear here…"}</span>}
-      </div>}
+      </div>
 
       {menuOpen && !answerFocused && (
         <section className="hud-card hud-menu hud-controls-menu">
