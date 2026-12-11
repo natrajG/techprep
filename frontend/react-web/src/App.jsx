@@ -816,7 +816,7 @@ export default function App({ onSignOut, currentUser = null, isAdmin = false, in
           {micActive ? (listening ? "Stop mic" : "Cancel mic") : "Mic"}
         </button>}
         <button className="hud-pill" onClick={clearWorkspace} title={hoverTitle("Clear transcript, question, and answers")}>Clear</button>
-        {desktop?.captureScreen && <button className="hud-pill" disabled={busy} onClick={captureAndAnswerScreen}
+        {desktop && <button className="hud-pill" disabled={busy} onClick={captureAndAnswerScreen}
           title={hoverTitle("Capture screen and answer visible questions")}>Read screen</button>}
         <button className="hud-pill" onClick={() => setShowHistoryModal(true)} title={hoverTitle("Interview Question History & Prep")}>
           <Icon name="history" size={16} /> History
