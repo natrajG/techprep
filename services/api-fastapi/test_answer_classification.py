@@ -126,6 +126,29 @@ class AnswerClassificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Use indexes", second.text)
         self.assertEqual(stream_calls, 1)
 
+    async def test_ignore_misclassification_with_clear_question_is_recovered(self):
+        async def fake_stream(_system, _question, _history, on_usage=None):
+            yield "Yes, I have worked on SOD policies and violations."
+
+        with patch("app.llm.complete", AsyncMock(return_value=_classifier("IGNORE", "", 0.99))), \
+             patch("app.llm.stream_chat", fake_stream):
+            response = await self._answer("u4c", {"transcript": "Okay, have you worked on the SOD?"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("worked on SOD", response.text)
+        self.assertIn("event: question", response.text)
+
+    async def test_wait_misclassification_with_complete_question_is_recovered(self):
+        async def fake_stream(_system, _question, _history, on_usage=None):
+            yield "Common reasons include incomplete aggregation scope and disabled accounts."
+
+        transcript = "No, what could be the reason? I am asking about the reason."
+        with patch("app.llm.complete", AsyncMock(return_value=_classifier("WAIT", "", 0.95))), \
+             patch("app.llm.stream_chat", fake_stream):
+            response = await self._answer("u4d", {"transcript": transcript})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Common reasons include", response.text)
+        self.assertIn("event: question", response.text)
+
     async def test_followup_without_context_waits(self):
         with patch("app.llm.complete", AsyncMock(return_value=_classifier("ANSWER", "Why?", 0.72))), \
              patch("app.llm.stream_chat", AsyncMock(side_effect=AssertionError("stream should be skipped"))):

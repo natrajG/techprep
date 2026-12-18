@@ -109,8 +109,8 @@ ANSWER_MODEL = os.getenv("LLM_ANSWER_MODEL", llm.ANSWER_MODEL)
 NO_ANSWER_SENTINEL = "NO_ANSWER"
 _FILLER_WORDS = {
     "okay", "ok", "thanks", "thank", "you", "yes", "yeah", "yep", "right",
-    "sure", "fine", "alright", "understood", "understand", "got", "it", "cool", "hmm", "uh", "um",
-    "no", "mm", "please", "sir",
+    "sure", "fine", "alright", "understood", "understand", "got", "it", "cool", "hmm", "hmmm",
+    "uh", "uhh", "um", "umm", "no", "mm", "please", "sir", "madam", "brother",
 }
 _IGNORE_PATTERNS = (
     r"\b(can you|could you)\s+share your screen\b",
@@ -140,7 +140,8 @@ _INTERVIEW_QUESTION_START = re.compile(
     re.IGNORECASE,
 )
 _LEADING_FILLER_RE = re.compile(
-    r"^(?:(?:ok(?:ay)?|hi|hello|hey|yeah|yes|so|well|um+|uh+|right|alright|continue|fine|sure|thanks?(?: you)?)[,.\s]+)+",
+    r"^(?:(?:ok(?:ay)?(?: na)?|hi|hello|hey|yeah|yes|yep|no|so|well|um+|uh+|hmm+|mm+(?:-?hmm+)?|"
+    r"right|alright|continue|fine|sure|please|sir|madam|brother|thanks?(?: you)?)[,.\s-]+)+",
     re.IGNORECASE,
 )
 _QUESTION_SIGNAL = re.compile(
@@ -232,6 +233,37 @@ def _deterministic_classification(transcript: str, candidate: str = "") -> Quest
     ):
         return QuestionExtractionResult(decision="ANSWER", question=normalized, confidence=1.0)
     return None
+
+
+def _recover_question_candidate(transcript: str, candidate: str = "") -> str:
+    """Best-effort safety net when classifier returns WAIT/IGNORE for a clear spoken question."""
+    normalized = _normalize_spaces(transcript)
+    if not normalized:
+        return ""
+    names = set(re.findall(r"[a-z]+", candidate.lower().split("@")[0]))
+    parts = [part.strip() for part in re.split(r"(?<=[.!?])\s+|\n+", normalized) if part.strip()]
+    for raw in reversed(parts or [normalized]):
+        core = _LEADING_FILLER_RE.sub("", raw).strip().strip('"\'')
+        lowered = core.lower().strip(" .!?")
+        if not core or not lowered:
+            continue
+        if any(re.fullmatch(pattern, lowered) for pattern in _IGNORE_PATTERNS):
+            continue
+        if any(re.fullmatch(pattern, lowered) for pattern in _LOGISTICS_PATTERNS):
+            continue
+        words = [w for w in re.sub(r"[^a-z\s]", " ", lowered).split() if w]
+        if len(words) < 4:
+            continue
+        if any(word in _FILLER_WORDS for word in words) and all(word in _FILLER_WORDS or word in names for word in words):
+            continue
+        if _WAIT_SUFFIX.search(core):
+            continue
+        if not (core.endswith("?") or _INTERVIEW_QUESTION_START.search(core) or _has_question_signal(core)):
+            continue
+        if lowered in {"who are you", "where are you from", "can you hear me"}:
+            continue
+        return core
+    return ""
 
 
 def _is_short_followup(question: str) -> bool:
@@ -803,6 +835,10 @@ async def answer(
         extraction = QuestionExtractionResult(decision="ANSWER", question=manual_question, confidence=1.0)
     else:
         transcript_window = _recent_transcript_window(req.transcript, req.history)
+        if transcript_window:
+            stripped_window = _normalize_spaces(_LEADING_FILLER_RE.sub("", transcript_window))
+            if stripped_window and _has_question_signal(stripped_window):
+                transcript_window = stripped_window
         if not transcript_window:
             extraction = QuestionExtractionResult(decision="WAIT", question="", confidence=1.0)
             classifier = "empty"
@@ -841,6 +877,20 @@ async def answer(
             extraction.question = ""
 
     question = extraction.question.strip() if extraction.decision == "ANSWER" else ""
+    if extraction.decision != "ANSWER" and transcript_window and not allow_manual_bypass:
+        normalized_window = _normalize_spaces(transcript_window)
+        sentence_count = len([p for p in re.split(r"(?<=[.!?])\s+|\n+", normalized_window) if p.strip()])
+        can_recover = extraction.decision == "IGNORE" and classifier in {"llm", "rule"}
+        if extraction.decision == "WAIT" and classifier in {"llm", "rule"} and sentence_count >= 2:
+            can_recover = True
+        if can_recover:
+            recovered_question = _recover_question_candidate(transcript_window, user)
+            if recovered_question:
+                extraction = QuestionExtractionResult(decision="ANSWER", question=recovered_question, confidence=0.66)
+                classifier = f"{classifier}-recover"
+                question = extraction.question.strip()
+                logger.info("answer.recovered_question user=%s source=%s", user, classifier)
+
     if extraction.decision == "WAIT" and transcript_window and await _wait_fallback_ready(user, session_scope, transcript_window):
         fallback_question = transcript_window.strip()
         if fallback_question:
