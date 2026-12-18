@@ -190,6 +190,10 @@ questions and partially visible blocks are flagged rather than answered.
 In production, TechPrep is deployed with automatic publicly-trusted TLS via Caddy (see `infra/lightsail/Caddyfile`).
 No local certificate authorities or manual certificate imports are required.
 
+This Caddy is shared with other apps on the server (Swayamvara, HumanScriptAI). Each of them publishes its
+own site file to `/srv/caddy-sites` (mounted at `/etc/caddy/sites` and imported by the Caddyfile) and reloads
+Caddy from a fresh copy in `/config`. Keep TechPrep's Caddyfile limited to its own site plus that `import`.
+
 ### Desktop app (floating, transparent, stays open without a browser)
 
 **Production:** see [Lightsail deployment](docs/lightsail-deployment.md) for the public HTTPS

@@ -25,3 +25,7 @@
 		format json
 	}
 }
+
+# Other apps on this server (Swayamvara, HumanScriptAI, ...) each own a file in
+# /srv/caddy-sites, mounted at /etc/caddy/sites. Do not add their blocks here.
+import /etc/caddy/sites/*.caddy

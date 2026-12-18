@@ -26,8 +26,20 @@ releases="$(setting TECHPREP_RELEASES_DIR .env)"
 releases="${releases:-/srv/techprep/releases}"
 [ -d "$releases" ] || fail "Create the release directory: sudo install -d -m 755 $releases"
 
+sites_dir="$(setting CADDY_SITES_DIR .env)"
+sites_dir="${sites_dir:-/srv/caddy-sites}"
+[ -d "$sites_dir" ] || sudo -n install -d -m 755 -o "$(id -u)" -g "$(id -g)" "$sites_dir" \
+  || fail "Create the shared Caddy sites directory: sudo install -d -m 755 -o $(id -un) $sites_dir"
+
 docker compose build --pull api
 docker compose up -d --remove-orphans
+
+# The Caddyfile bind mount goes stale when rsync replaces the file, so reload from a fresh copy.
+# The running config is kept if the new one is invalid.
+caddy_id="$(docker compose ps -q caddy)"
+docker exec -i "$caddy_id" sh -c 'cat > /config/Caddyfile.current' < Caddyfile
+docker exec "$caddy_id" caddy reload --config /config/Caddyfile.current --adapter caddyfile \
+  || fail "Caddy rejected the new Caddyfile; the previous config is still running."
 
 echo "Waiting for the API to become healthy..."
 for _ in $(seq 1 60); do

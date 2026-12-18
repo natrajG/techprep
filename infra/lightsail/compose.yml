@@ -42,6 +42,8 @@ services:
       TECHPREP_HOST: ${TECHPREP_HOST:?Set TECHPREP_HOST in infra/lightsail/.env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Site files of the other apps sharing this Caddy (directory mount never goes stale).
+      - ${CADDY_SITES_DIR:-/srv/caddy-sites}:/etc/caddy/sites:ro
       - caddy_data:/data
       - caddy_config:/config
     cap_drop: [ALL]
