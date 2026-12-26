@@ -187,10 +187,15 @@ questions and partially visible blocks are flagged rather than answered.
 
 ### Production HTTPS deployment
 
-In production, TechPrep is deployed with automatic publicly-trusted TLS via Caddy (see `infra/lightsail/Caddyfile`).
-No local certificate authorities or manual certificate imports are required.
+For the existing GCP server, run `./scripts/push-to-gcp.sh --check` first, then
+`./scripts/push-to-gcp.sh` to deploy the web UI and API to `https://interviewassistant.in/`.
+Use an authenticated `gcloud` CLI with IAP access to `hsai-prod` in `asia-south1-a`,
+project `humanscriptai` (not the OAuth project). The script builds from the working tree
+without pushing Git commits. It keeps `/srv/techprep/production.env`, the database volume
+and desktop releases on the VM. Only `infra/gcp/techprep.caddy` is published to the shared
+proxy's site directory. The script is for updates, not initial provisioning.
 
-This Caddy is shared with other apps on the server (Swayamvara, HumanScriptAI). Each of them publishes its
+On the older Lightsail deployment, Caddy is shared with other apps on the server (Swayamvara, HumanScriptAI). Each of them publishes its
 own site file to `/srv/caddy-sites` (mounted at `/etc/caddy/sites` and imported by the Caddyfile) and reloads
 Caddy from a fresh copy in `/config`. Keep TechPrep's Caddyfile limited to its own site plus that `import`.
 

@@ -1,0 +1,37 @@
+name: techprep
+
+services:
+  techprep-api:
+    image: techprep-api:gcp
+    restart: unless-stopped
+    env_file:
+      - path: /srv/techprep/production.env
+        format: raw
+    environment:
+      APP_ENV: production
+      APP_PUBLIC_URL: https://interviewassistant.in
+      ENFORCE_SUBSCRIPTIONS: "true"
+      USERS_DB: /data/users.db
+      TECHPREP_DATA_DIR: /data
+      DESKTOP_RELEASE_DIR: /releases
+    # Desktop OAuth handoffs are in memory. Trust only the shared Caddy proxy.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "172.19.0.2", "--no-server-header"]
+    volumes:
+      - techprep_data:/data
+      - /srv/techprep/releases:/releases:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [edge]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+networks:
+  edge:
+    external: true
+
+volumes:
+  techprep_data:

@@ -1,0 +1,20 @@
+www.interviewassistant.in {
+	redir https://interviewassistant.in{uri} permanent
+}
+
+interviewassistant.in {
+	encode gzip zstd
+	request_body {
+		max_size 12MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	reverse_proxy techprep-api:8000 {
+		flush_interval -1
+	}
+}
